@@ -1,4 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
+# Windows: static C++ runtime, so the plugin loads on a PC without the Visual C++ Redistributable
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "Universal binary on macOS")
 project(DeltaComp VERSION 0.1.0 LANGUAGES C CXX)
