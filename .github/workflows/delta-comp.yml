@@ -51,12 +51,20 @@ jobs:
       - name: Configure
         run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DDELTACOMP_HOST_TEST=ON
       - name: Build
-        run: cmake --build build --config Release --target DeltaComp_VST3 dsp_tests host_test --parallel 4
+        run: cmake --build build --config Release --target DeltaComp_VST3 dsp_tests host_test $( [ "$RUNNER_OS" = "Windows" ] && echo DeltaCompA_VST3 DeltaCompB_VST3 ) --parallel 4
       - name: Upload VST3
         uses: actions/upload-artifact@v4
         with:
           name: DeltaComp-VST3-${{ matrix.name }}
           path: delta-comp/build/DeltaComp_artefacts/Release/VST3/
+      - name: Upload Pyramix diagnostic copies
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: DeltaComp-Pyramix-test
+          path: |
+            delta-comp/build/DeltaCompA_artefacts/Release/VST3/
+            delta-comp/build/DeltaCompB_artefacts/Release/VST3/
       - name: Tests
         run: |
           ctest --test-dir build -C Release --output-on-failure

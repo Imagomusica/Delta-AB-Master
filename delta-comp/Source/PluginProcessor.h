@@ -21,7 +21,11 @@ public:
     const juce::String getName() const override { return "Delta Comp"; }
     bool acceptsMidi() const override { return false; }
     bool producesMidi() const override { return false; }
+   #if DC_NO_TAIL
+    double getTailLengthSeconds() const override { return 0.0; }
+   #else
     double getTailLengthSeconds() const override { return 6.0; }
+   #endif
 
     int getNumPrograms() override { return 1; }
     int getCurrentProgram() override { return 0; }

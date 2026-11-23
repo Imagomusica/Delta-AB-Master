@@ -47,6 +47,25 @@ target_link_libraries(DeltaComp
     PRIVATE juce::juce_audio_utils juce::juce_audio_processors
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
 
+# Windows diagnostic copies (Pyramix does not list Delta Comp): A = identical under a new code/name,
+# B = no plugin hosting inside, category Fx|Dynamics only, no tail
+if(WIN32)
+    foreach(v A B)
+        juce_add_plugin(DeltaComp${v}
+            COMPANY_NAME "Imagomusica" PLUGIN_MANUFACTURER_CODE Imgm PLUGIN_CODE Dcm${v}
+            FORMATS VST3 PRODUCT_NAME "Delta Comp ${v}" IS_SYNTH FALSE NEEDS_MIDI_INPUT FALSE NEEDS_MIDI_OUTPUT FALSE
+            VST3_CATEGORIES Fx Dynamics COPY_PLUGIN_AFTER_BUILD FALSE)
+        target_sources(DeltaComp${v} PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp)
+        target_include_directories(DeltaComp${v} PRIVATE Source)
+        target_compile_options(DeltaComp${v} PRIVATE /utf-8)
+        target_link_libraries(DeltaComp${v}
+            PRIVATE juce::juce_audio_utils juce::juce_audio_processors
+            PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
+    endforeach()
+    target_compile_definitions(DeltaCompA PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_PLUGINHOST_VST3=1)
+    target_compile_definitions(DeltaCompB PUBLIC JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_VST3_CAN_REPLACE_VST2=0 JUCE_DISPLAY_SPLASH_SCREEN=0 JUCE_PLUGINHOST_VST3=0 DC_NO_TAIL=1)
+endif()
+
 # DSP measurement tests (no JUCE)
 add_executable(dsp_tests tests/dsp_tests.cpp)
 # main() holds ~40 engines (about 47 KB each) as locals: MSVC keeps them all on its 1 MB default stack
