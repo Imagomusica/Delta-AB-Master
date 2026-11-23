@@ -12,6 +12,52 @@ DeltaCompProcessor::DeltaCompProcessor()
    #if JUCE_PLUGINHOST_AU && JUCE_MAC
     formats.addFormat (new juce::AudioUnitPluginFormat());
    #endif
+    sessionLog = std::make_unique<SessionLog> (*this);
+}
+
+SessionLog::SessionLog (DeltaCompProcessor& p) : proc (p) { startTimer (1000); }
+
+void SessionLog::timerCallback()
+{
+    const ScopedFpMask fpm;
+    const auto now = juce::Time::getCurrentTime();
+    const auto today = now.formatted ("%Y-%m-%d");
+    if (out == nullptr || today != day)
+    {
+        auto dir = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("Delta Comp");
+        if (! dir.createDirectory()) return;
+        out = std::make_unique<juce::FileOutputStream> (dir.getChildFile (today + ".log"));
+        if (out->failedToOpen()) { out.reset(); return; }
+        day = today;
+        out->writeText ("\n" + now.formatted ("%H:%M:%S") + " OPEN Delta Comp, " + juce::String (proc.getSampleRate(), 0) + " Hz, host " + juce::PluginHostType().getHostDescription() + "\n", false, false, nullptr);
+    }
+    juce::String txt;
+    const auto ts = now.formatted ("%H:%M:%S");
+    for (auto* prm : proc.getParameters())
+        if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (prm))
+        {
+            const float v = r->getValue();
+            const auto id = r->getParameterID();
+            if (! last.contains (id) || std::abs (last[id] - v) > 1.0e-4f)
+            {
+                if (last.contains (id) || txt.isEmpty() || true)
+                    txt << ts << " SET " << id << " = " << r->getCurrentValueAsText() << "\n";
+                last.set (id, v);
+            }
+        }
+    auto& e = proc.engine;
+    const bool playing = e.meterIn.load() > -70.0f;
+    if (playing)
+        txt << ts << " MTR in " << juce::String (e.meterIn.load(), 1) << " out " << juce::String (e.meterOut.load(), 1)
+            << " LUFS-M " << juce::String (e.meterM.load(), 1) << " pp " << juce::String (e.meterA.load(), 1)
+            << " p " << juce::String (e.meterB.load(), 1) << " mpmf " << juce::String (e.meterC.load(), 1)
+            << " fff " << juce::String (e.meterD.load(), 1) << " lim " << juce::String (e.meterLim.load(), 1)
+            << " amb " << juce::String (e.meterAmb.load(), 1) << " tr " << juce::String (e.meterT.load(), 1)
+            << " gain " << juce::String (e.meterMakeup.load(), 1) << "\n";
+    else if (wasPlaying)
+        txt << ts << " STOP\n";
+    wasPlaying = playing;
+    if (txt.isNotEmpty()) { out->writeText (txt, false, false, nullptr); out->flush(); }
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout DeltaCompProcessor::createLayout()

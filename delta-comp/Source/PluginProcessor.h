@@ -15,6 +15,20 @@ struct ScopedFpMask
    #endif
 };
 
+class DeltaCompProcessor;
+// Usage log: once a second, the settings that changed and the meters, appended to Documents/Delta Comp/<date>.log,
+// so the way the plugin is used can be read back and the plugin improved from it.
+struct SessionLog : juce::Timer
+{
+    explicit SessionLog (DeltaCompProcessor& p);
+    void timerCallback() override;
+    DeltaCompProcessor& proc;
+    juce::HashMap<juce::String, float> last;
+    std::unique_ptr<juce::FileOutputStream> out;
+    juce::String day;
+    bool wasPlaying = false;
+};
+
 class DeltaCompProcessor : public juce::AudioProcessor
 {
 public:
@@ -50,6 +64,7 @@ public:
     void setStateInformation (const void* data, int sizeInBytes) override;
 
     juce::AudioProcessorValueTreeState apvts;
+    std::unique_ptr<SessionLog> sessionLog;
     dcomp::Engine engine;
     // output (mid) for the sand view's spectrum, written by the audio thread
     static constexpr int kScopeSize = 1 << 16;
