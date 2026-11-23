@@ -47,6 +47,10 @@ target_link_libraries(DeltaComp
 
 # DSP measurement tests (no JUCE)
 add_executable(dsp_tests tests/dsp_tests.cpp)
+# main() holds ~40 engines (about 47 KB each) as locals: MSVC keeps them all on its 1 MB default stack
+if(MSVC)
+    target_link_options(dsp_tests PRIVATE /STACK:16777216)
+endif()
 enable_testing()
 add_test(NAME dsp_tests COMMAND dsp_tests)
 
