@@ -40,7 +40,8 @@ target_compile_definitions(DeltaComp PUBLIC
     JUCE_PLUGINHOST_VST3=1 $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>)
 
 if(MSVC)
-    target_compile_options(DeltaComp PRIVATE /utf-8)
+    target_compile_options(DeltaComp PRIVATE /utf-8 /Zi)
+    target_link_options(DeltaComp_VST3 PRIVATE /DEBUG /OPT:REF /OPT:ICF)
 endif()
 
 target_link_libraries(DeltaComp
@@ -57,7 +58,8 @@ if(WIN32)
             VST3_CATEGORIES Fx Dynamics COPY_PLUGIN_AFTER_BUILD FALSE)
         target_sources(DeltaComp${v} PRIVATE Source/PluginProcessor.cpp Source/PluginEditor.cpp)
         target_include_directories(DeltaComp${v} PRIVATE Source)
-        target_compile_options(DeltaComp${v} PRIVATE /utf-8)
+        target_compile_options(DeltaComp${v} PRIVATE /utf-8 /Zi)
+        target_link_options(DeltaComp${v}_VST3 PRIVATE /DEBUG /OPT:REF /OPT:ICF)
         target_link_libraries(DeltaComp${v}
             PRIVATE juce::juce_audio_utils juce::juce_audio_processors
             PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)

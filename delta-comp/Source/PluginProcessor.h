@@ -2,6 +2,19 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "dsp/Compressor.h"
 
+#if JUCE_WINDOWS
+ #include <float.h>
+#endif
+// Some hosts run plugins with floating-point exceptions unmasked: mask them while our code runs, restore after.
+struct ScopedFpMask
+{
+   #if JUCE_WINDOWS
+    unsigned int old = 0;
+    ScopedFpMask()  { _controlfp_s (&old, 0, 0); unsigned int t; _controlfp_s (&t, _MCW_EM, _MCW_EM); }
+    ~ScopedFpMask() { unsigned int t; _controlfp_s (&t, old, _MCW_EM); }
+   #endif
+};
+
 class DeltaCompProcessor : public juce::AudioProcessor
 {
 public:

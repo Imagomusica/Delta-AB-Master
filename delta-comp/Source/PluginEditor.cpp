@@ -1384,6 +1384,7 @@ void InsertSlot::paint (Graphics& g)
 
 DeltaCompEditor::DeltaCompEditor (DeltaCompProcessor& p) : AudioProcessorEditor (p), sand (p), meter (p), insertSlot (p), osView (p), proc (p)
 {
+    const ScopedFpMask fpm;
     setLookAndFeel (&look);
     addAndMakeVisible (content);
     content.addAndMakeVisible (sand);
@@ -1497,6 +1498,7 @@ void DeltaCompEditor::paint (Graphics& g) { g.fillAll (Colours::black); }
 
 void DeltaCompEditor::resized()
 {
+    const ScopedFpMask fpm;
     const float k = (float) getWidth() / kW;
     content.setBounds (0, 0, kW, kH);
     content.setTransform (AffineTransform::scale (k));
@@ -1522,6 +1524,7 @@ void DeltaCompEditor::resized()
 
 void DeltaCompEditor::timerCallback()
 {
+    const ScopedFpMask fpm;
     const double now = Time::getMillisecondCounterHiRes();
     const float dt = lastMs > 0 ? (float) jlimit (0.005, 0.5, (now - lastMs) / 1000.0) : 1.0f / 30.0f;
     lastMs = now;

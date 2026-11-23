@@ -176,6 +176,7 @@ dcomp::Params DeltaCompProcessor::currentParams() const
 
 void DeltaCompProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    const ScopedFpMask fpm;
     sr = sampleRate; blockSize = juce::jmax (samplesPerBlock, dcomp::Engine::maxInsertBlock());
     for (auto& r : dryRing) r.assign ((size_t) (6 * sampleRate) + (size_t) samplesPerBlock + 16, 0.0);
     for (auto& r : lookRing) r.assign ((size_t) (0.25 * sampleRate) + 16, 0.0);
@@ -272,6 +273,7 @@ template <typename T>
 void DeltaCompProcessor::processAny (juce::AudioBuffer<T>& b)
 {
     juce::ScopedNoDenormals nd;
+    const ScopedFpMask fpm;
     engine.setRealtime (! isNonRealtime());
     engine.setParams (currentParams());
     {   // the hosted plugin may change its latency (e.g. a convolution reverb's settings)
