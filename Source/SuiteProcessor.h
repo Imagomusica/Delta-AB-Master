@@ -3,6 +3,8 @@
 #include <array>
 #include <atomic>
 #include <vector>
+#include <functional>
+#include "FileDeck.h"
 
 // SineForma Mastering: Dune -> Delta Comp -> Paysage in one plugin.
 // Each module is its own, unmodified AudioProcessor, run in place one after the other. The suite adds:
@@ -48,6 +50,14 @@ public:
     std::array<int, 3> currentOrder() const { return orderFor (order->getIndex()); }
     int moduleLatency (int m) const { return mods[(size_t) m]->getLatencySamples(); }
     int totalLatency() const { return reportedLatency.load(); }
+
+    // standalone app: a dropped file replaces the input (see FileDeck.h)
+    FilePlayer player;
+
+    // offline export of a sound file through a suite that is already prepared (setNonRealtime (true), prepareToPlay at
+    // the file's rate): output aligned on the input (latency removed), same length, 24 bits (TPDF dither) or 32 bits float
+    static juce::Result renderFile (SuiteProcessor& prepared, const juce::File& in, const juce::File& out, int bits,
+                                    const std::function<bool (double)>& progress);
 
     // meters for the shell (peak dBFS, decayed by the editor)
     std::atomic<float> inPeak[2] { { 0.0f }, { 0.0f } }, outPeak[2] { { 0.0f }, { 0.0f } };

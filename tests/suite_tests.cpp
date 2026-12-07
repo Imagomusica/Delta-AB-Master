@@ -178,6 +178,41 @@ int main()
             const double d6 = diffDb (r6, run (s6, in, block));
             check (d6 < -140.0, "ordre PAYSAGE > DELTA COMP > DUNE = plugins dans cet ordre (" + juce::String (d6, 1) + " dB)");
         }
+        // 6) standalone export: a file rendered offline = the suite in real time, latency removed, same length
+        {
+            auto dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("sf_render_test");
+            dir.createDirectory();
+            auto fin = dir.getChildFile ("in.wav"), fout = dir.getChildFile ("out.wav");
+            fin.deleteFile();
+            {
+                juce::WavAudioFormat wav;
+                std::unique_ptr<juce::AudioFormatWriter> w (wav.createWriterFor (fin.createOutputStream().release(), fs, 2, 32, {}, 0));
+                w->writeFromAudioSampleBuffer (in, 0, in.getNumSamples());
+            }
+            SuiteProcessor s7; prepare (s7, fs, block);
+            const auto res = SuiteProcessor::renderFile (s7, fin, fout, 32, {});
+            juce::AudioFormatManager fm; fm.registerBasicFormats();
+            std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (fout));
+            const int lat = suite.getLatencySamples();
+            bool okLen = rd != nullptr && rd->lengthInSamples == in.getNumSamples();
+            double d7 = 0;
+            if (rd != nullptr)
+            {
+                juce::AudioBuffer<float> got (2, (int) rd->lengthInSamples);
+                rd->read (&got, 0, got.getNumSamples(), 0, true, true);
+                // got[i] == out[i + lat] over what the real-time run has
+                juce::AudioBuffer<float> refShift (2, in.getNumSamples() - lat);
+                for (int c = 0; c < 2; ++c) refShift.copyFrom (c, 0, out, c, lat, refShift.getNumSamples());
+                juce::AudioBuffer<float> gotCut (2, refShift.getNumSamples());
+                for (int c = 0; c < 2; ++c) gotCut.copyFrom (c, 0, got, c, 0, gotCut.getNumSamples());
+                d7 = diffDb (refShift, gotCut);
+            }
+            check (res.wasOk() && okLen && d7 < -140.0, "export fichier = suite, latence retiree, meme longueur (" + juce::String (d7, 1) + " dB) " + res.getErrorMessage());
+            const auto res24 = SuiteProcessor::renderFile (s7, fin, dir.getChildFile ("out24.wav"), 24, {});
+            std::unique_ptr<juce::AudioFormatReader> r24 (fm.createReaderFor (dir.getChildFile ("out24.wav")));
+            check (res24.wasOk() && r24 != nullptr && r24->bitsPerSample == 24 && r24->lengthInSamples == in.getNumSamples(), "export 24 bits");
+            dir.deleteRecursively();
+        }
         std::printf ("parametres exposes a l'hote : %d\n", suite.getParameters().size());
     }
     std::printf ("\n%s (%d echec%s)\n", failures == 0 ? "TOUT OK" : "ECHECS", failures, failures > 1 ? "s" : "");

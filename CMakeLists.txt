@@ -43,6 +43,7 @@ set(SF_MODULE_SOURCES
 target_sources(SineFormaMastering PRIVATE
     Source/SuiteProcessor.cpp
     Source/SuiteEditor.cpp
+    Source/FileDeck.cpp
     ${SF_MODULE_SOURCES})
 target_include_directories(SineFormaMastering PRIVATE shared)
 
@@ -62,7 +63,7 @@ option(SINEFORMA_TESTS "Build the suite tests" ON)
 if(SINEFORMA_TESTS)
     foreach(t suite_tests suite_snap)
         juce_add_console_app(${t} PRODUCT_NAME "${t}")
-        target_sources(${t} PRIVATE tests/${t}.cpp Source/SuiteProcessor.cpp Source/SuiteEditor.cpp ${SF_MODULE_SOURCES})
+        target_sources(${t} PRIVATE tests/${t}.cpp Source/SuiteProcessor.cpp Source/SuiteEditor.cpp Source/FileDeck.cpp ${SF_MODULE_SOURCES})
         target_include_directories(${t} PRIVATE shared)
         target_compile_definitions(${t} PRIVATE SINEFORMA_SUITE=1 SINEFORMA_NO_ENTRY=1 DUNE_CLASSIQUE=0
             JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JucePlugin_Name="SineForma Mastering" JUCE_STANDALONE_APPLICATION=1

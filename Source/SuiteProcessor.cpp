@@ -107,6 +107,7 @@ void SuiteProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
         m->prepareToPlay (sampleRate, maxBlock);
     }
     allocateDelays();
+    player.prepare (sampleRate, maxBlock);
     dryIn.setSize (2, maxBlock, false, false, true);
     curOrder = order->getIndex();
     fadeGain = 1.0f; fadeStep = 0.0f;
@@ -120,6 +121,7 @@ void SuiteProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 void SuiteProcessor::releaseResources()
 {
     for (auto& m : mods) m->releaseResources();
+    player.release();
 }
 
 double SuiteProcessor::getTailLengthSeconds() const
@@ -146,6 +148,7 @@ void SuiteProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
         return;
     }
 
+    player.fill (buffer);   // standalone: the dropped file in place of the audio input
     for (int c = 0; c < 2; ++c) inPeak[c] = juce::jmax (inPeak[c].load(), buffer.getMagnitude (c, 0, n));
 
     const float bypassK = (float) std::exp (-1.0 / (0.02 * fs));   // 20 ms crossfade
@@ -248,6 +251,66 @@ void SuiteProcessor::setStateInformation (const void* data, int size)
                     mods[(size_t) m]->setStateInformation (mb.getData(), (int) mb.getSize());
             }
     updateHostDisplay (ChangeDetails().withParameterInfoChanged (true));
+}
+
+juce::Result SuiteProcessor::renderFile (SuiteProcessor& r, const juce::File& in, const juce::File& out, int bits,
+                                         const std::function<bool (double)>& progress)
+{
+    juce::AudioFormatManager fm; fm.registerBasicFormats();
+    std::unique_ptr<juce::AudioFormatReader> reader (fm.createReaderFor (in));
+    if (reader == nullptr) return juce::Result::fail ("Format non reconnu : " + in.getFileName());
+    const juce::int64 len = reader->lengthInSamples;
+    const int srcCh = (int) reader->numChannels;
+    if (len <= 0 || srcCh < 1) return juce::Result::fail ("Fichier vide : " + in.getFileName());
+
+    const juce::File tmp = out.getSiblingFile (out.getFileNameWithoutExtension() + ".partiel.wav");
+    tmp.deleteFile();
+    std::unique_ptr<juce::OutputStream> os (tmp.createOutputStream());
+    if (os == nullptr) return juce::Result::fail ("Impossible d'ecrire dans " + out.getParentDirectory().getFullPathName());
+    juce::WavAudioFormat wav;
+    std::unique_ptr<juce::AudioFormatWriter> writer (wav.createWriterFor (os.get(), reader->sampleRate, 2, bits == 24 ? 24 : 32, {}, 0));
+    if (writer == nullptr) return juce::Result::fail ("Ecriture WAV impossible");
+    os.release();
+
+    const int block = juce::jmax (1, r.maxBlock);
+    juce::AudioBuffer<float> buf (2, block), src (juce::jmax (2, srcCh), block);
+    juce::MidiBuffer mb;
+    juce::Random rng (0x5F0A);
+    const float lsb = 1.0f / 8388608.0f;
+    juce::int64 readPos = 0, written = 0, toSkip = -1;
+    while (written < len)
+    {
+        if (progress && ! progress ((double) written / (double) len)) { writer.reset(); tmp.deleteFile(); return juce::Result::fail ("annule"); }
+        buf.clear();
+        const int nIn = (int) juce::jmin ((juce::int64) block, len - readPos);
+        if (nIn > 0)
+        {
+            reader->read (&src, 0, nIn, readPos, true, true);
+            buf.copyFrom (0, 0, src, 0, 0, nIn);
+            buf.copyFrom (1, 0, src, srcCh > 1 ? 1 : 0, 0, nIn);
+            readPos += nIn;
+        }
+        r.processBlock (buf, mb);
+        if (toSkip < 0) { int lat = 0; for (auto& m : r.mods) lat += m->getLatencySamples(); toSkip = lat; }   // after the first block: the design is done
+        int start = 0;
+        if (toSkip > 0) { start = (int) juce::jmin ((juce::int64) block, toSkip); toSkip -= start; }
+        const int n = (int) juce::jmin ((juce::int64) (block - start), len - written);
+        if (n <= 0) continue;
+        if (bits == 24)
+            for (int c = 0; c < 2; ++c)
+            {
+                float* x = buf.getWritePointer (c, start);
+                for (int i = 0; i < n; ++i) x[i] = juce::jlimit (-1.0f, 1.0f - lsb, x[i] + (rng.nextFloat() - rng.nextFloat()) * lsb);
+            }
+        const float* ptr[2] = { buf.getReadPointer (0, start), buf.getReadPointer (1, start) };
+        if (! writer->writeFromFloatArrays (ptr, 2, n)) { writer.reset(); tmp.deleteFile(); return juce::Result::fail ("Erreur d'ecriture (disque plein ?)"); }
+        written += n;
+    }
+    writer.reset();
+    if (out.exists() && ! out.deleteFile()) return juce::Result::fail ("Impossible de remplacer " + out.getFileName());
+    if (! tmp.moveFileTo (out)) return juce::Result::fail ("Impossible de renommer le fichier exporte");
+    if (progress) progress (1.0);
+    return juce::Result::ok();
 }
 
 #ifndef SINEFORMA_NO_ENTRY

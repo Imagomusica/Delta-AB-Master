@@ -7,7 +7,8 @@
 // being worked on. The module editors are the plugins' own.
 class SuiteEditor : public juce::AudioProcessorEditor,
                     private juce::Timer,
-                    private juce::ComponentListener
+                    private juce::ComponentListener,
+                    public juce::FileDragAndDropTarget
 {
 public:
     explicit SuiteEditor (SuiteProcessor&);
@@ -19,6 +20,16 @@ public:
     void showModule (int m);
     int shownModule() const { return shown; }
     static constexpr int kBarH = 84;
+    static constexpr int kFileH = 44;   // file strip, standalone app only
+    int topH() const { return kBarH + (fileMode ? kFileH : 0); }
+
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
+    void fileDragExit (const juce::StringArray&) override { dragOver = false; repaint(); }
+    void filesDropped (const juce::StringArray&, int, int) override;
+    void mouseDown (const juce::MouseEvent&) override;
+    void mouseDrag (const juce::MouseEvent&) override;
+    bool keyPressed (const juce::KeyPress&) override;
 
 private:
     void timerCallback() override;
@@ -26,7 +37,18 @@ private:
     void layoutChain();
     void fitToModule();
 
+    void loadFile (const juce::File&);
+    void exportFile();
+    void paintFileStrip (juce::Graphics&);
+
     SuiteProcessor& proc;
+    const bool fileMode;
+    bool dragOver = false;
+    juce::TextButton openButton { "OUVRIR" }, playButton { "LECTURE" }, exportButton { "EXPORTER" };
+    juce::ComboBox bitsBox;
+    juce::Rectangle<int> fileArea, posArea;
+    std::unique_ptr<juce::FileChooser> chooser;
+    std::atomic<bool> rendering { false };
     sf::Look look;
     std::array<juce::TextButton, 3> tabs;
     std::array<std::unique_ptr<sf::Lever>, 3> levers;
