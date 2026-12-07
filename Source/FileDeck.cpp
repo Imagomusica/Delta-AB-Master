@@ -16,6 +16,12 @@ FilePlayer::~FilePlayer()
 
 juce::File FilePlayer::toolsDir() { return juce::File::getSpecialLocation (juce::File::userHomeDirectory).getChildFile ("dc-tools/bin"); }
 
+juce::File FilePlayer::ytdlp()
+{
+    const auto fast = toolsDir().getParentDirectory().getChildFile ("yt-dlp-app/yt-dlp_macos");
+    return fast.existsAsFile() ? fast : toolsDir().getChildFile ("yt-dlp");
+}
+
 bool FilePlayer::looksLikeUrl (const juce::String& s)
 {
     const auto t = s.trim();
@@ -95,7 +101,7 @@ void FilePlayer::run()
     juce::String url = pendingUrl;
 
     // YouTube and the other sites: yt-dlp gives the title and the audio stream address
-    const auto ytdlp = bin.getChildFile ("yt-dlp");
+    const auto ytdlp = FilePlayer::ytdlp();
     const bool isSite = ! (url.containsIgnoreCase (".mp3") || url.containsIgnoreCase (".m3u8") || url.containsIgnoreCase (".aac")
                            || url.containsIgnoreCase (".wav") || url.containsIgnoreCase (".flac") || url.containsIgnoreCase (".ogg"));
     if (isSite && ytdlp.existsAsFile())

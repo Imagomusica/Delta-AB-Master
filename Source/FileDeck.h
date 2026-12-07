@@ -34,6 +34,7 @@ public:
     double bufferedSeconds() const;
 
     static juce::File toolsDir();
+    static juce::File ytdlp();   // the onedir build starts in 0.2 s, the one-file build in 6 s
     static bool looksLikeUrl (const juce::String&);
     static juce::String urlFromWebloc (const juce::File&);
 

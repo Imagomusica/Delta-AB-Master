@@ -45,7 +45,10 @@ private:
 
     void loadFile (const juce::File&);
     void loadLink (const juce::String&);
+public:
     void askLink();
+    SearchPanel& searchPanel() { return search; }
+private:
     void setMonitor (int m);      // 0 = A original, 1 = B processed, 2 = X
     void answerX (bool saysOriginal);
     double abxP() const;

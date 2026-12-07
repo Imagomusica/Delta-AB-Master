@@ -13,7 +13,14 @@ public:
     SearchPanel()
     {
         field.setTextToShowWhenEmpty ("Mots a chercher sur YouTube, ou un lien", sf::grey);
-        field.setFont (sf::font (16.0f, true));
+        field.setFont (sf::font (18.0f, true));
+        field.setColour (juce::TextEditor::backgroundColourId, sf::paper);
+        field.setColour (juce::TextEditor::textColourId, sf::ink);
+        field.setColour (juce::TextEditor::outlineColourId, sf::ink);
+        field.setColour (juce::TextEditor::focusedOutlineColourId, sf::ink);
+        field.setColour (juce::TextEditor::highlightColourId, sf::grey);
+        field.setColour (juce::CaretComponent::caretColourId, sf::ink);
+        field.setIndents (10, 9);
         field.onReturnKey = [this] { go(); };
         field.onEscapeKey = [this] { if (onClose) onClose(); };
         addAndMakeVisible (field);
@@ -65,6 +72,9 @@ public:
         list.setBounds (r);
     }
 
+public:
+    void searchFor (const juce::String& t) { field.setText (t); go(); }
+
 private:
     struct Hit { juce::String url, title, info; };
 
@@ -73,7 +83,7 @@ private:
         const auto t = field.getText().trim();
         if (t.isEmpty()) return;
         if (FilePlayer::looksLikeUrl (t)) { if (onPick) onPick (t, t); return; }
-        const auto ytdlp = FilePlayer::toolsDir().getChildFile ("yt-dlp");
+        const auto ytdlp = FilePlayer::ytdlp();
         if (! ytdlp.existsAsFile()) { status = "yt-dlp manque dans ~/dc-tools/bin"; repaint(); return; }
         status = "RECHERCHE : " + t.toUpperCase() + " ...";
         hits.clear(); list.updateContent(); repaint();
@@ -82,30 +92,46 @@ private:
         juce::Thread::launch ([this, flag, ticket, t, ytdlp]
         {
             juce::ChildProcess p;
-            juce::String out;
-            if (p.start (juce::StringArray { ytdlp.getFullPathName(), "--flat-playlist", "--no-warnings", "--print",
-                                             "%(id)s\t%(title)s\t%(duration_string)s\t%(channel)s", "ytsearch20:" + t }, juce::ChildProcess::wantStdOut))
-                out = p.readAllProcessOutput();
             std::vector<Hit> found;
-            for (auto& line : juce::StringArray::fromLines (out))
+            auto publish = [this, flag, ticket] (std::vector<Hit> f, bool done, juce::String t)
             {
-                auto f = juce::StringArray::fromTokens (line, "\t", {});
-                if (f.size() < 2 || f[0].isEmpty()) continue;
-                Hit h { "https://www.youtube.com/watch?v=" + f[0], f[1], {} };
-                if (f.size() > 2 && f[2] != "NA") h.info = f[2];
-                if (f.size() > 3 && f[3] != "NA") h.info += (h.info.isEmpty() ? "" : "   ") + f[3];
-                found.push_back (h);
+                juce::MessageManager::callAsync ([this, flag, ticket, f, done, t]
+                {
+                    if (! flag->load() || ticket != searchId) return;
+                    hits = f;
+                    status = done ? (hits.empty() ? juce::String ("RIEN TROUVE POUR : ") + t.toUpperCase() : juce::String (hits.size()) + " RESULTATS : CLIC POUR ECOUTER")
+                                  : "RECHERCHE : " + t.toUpperCase() + " ... " + juce::String (hits.size());
+                    list.updateContent(); list.repaint(); repaint();
+                });
+            };
+            if (p.start (juce::StringArray { ytdlp.getFullPathName(), "--flat-playlist", "--no-warnings", "--print",
+                                             "%(id)s\t%(title)s\t%(duration_string)s\t%(channel)s", "ytsearch25:" + t }, juce::ChildProcess::wantStdOut))
+            {
+                juce::String pendingLine;
+                char buf[4096];
+                for (;;)
+                {
+                    const int n = p.readProcessOutput (buf, sizeof (buf));
+                    if (n <= 0) break;
+                    pendingLine += juce::String::fromUTF8 (buf, n);
+                    bool added = false;
+                    while (pendingLine.containsChar ('\n'))
+                    {
+                        const auto line = pendingLine.upToFirstOccurrenceOf ("\n", false, false);
+                        pendingLine = pendingLine.fromFirstOccurrenceOf ("\n", false, false);
+                        auto f = juce::StringArray::fromTokens (line, "\t", {});
+                        if (f.size() < 2 || f[0].isEmpty()) continue;
+                        Hit h { "https://www.youtube.com/watch?v=" + f[0], f[1], {} };
+                        if (f.size() > 2 && f[2] != "NA") h.info = f[2];
+                        if (f.size() > 3 && f[3] != "NA") h.info += (h.info.isEmpty() ? "" : "   ") + f[3];
+                        found.push_back (h); added = true;
+                    }
+                    if (added) publish (found, false, t);
+                }
             }
-            juce::MessageManager::callAsync ([this, flag, ticket, found, t]
-            {
-                if (! flag->load() || ticket != searchId) return;
-                hits = found;
-                status = hits.empty() ? juce::String ("RIEN TROUVE POUR : ") + t.toUpperCase() : juce::String (hits.size()) + " RESULTATS : CLIC POUR ECOUTER";
-                list.updateContent(); list.repaint(); repaint();
-            });
+            publish (found, true, t);
         });
     }
-
     int getNumRows() override { return (int) hits.size(); }
     void paintListBoxItem (int row, juce::Graphics& g, int w, int h, bool selected) override
     {
