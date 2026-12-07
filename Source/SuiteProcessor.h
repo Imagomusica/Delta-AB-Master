@@ -1,0 +1,82 @@
+#pragma once
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <array>
+#include <atomic>
+#include <vector>
+
+// SineForma Mastering: Dune -> Delta Comp -> Paysage in one plugin.
+// Each module is its own, unmodified AudioProcessor, run in place one after the other. The suite adds:
+//  - the order of the chain (6 orders, changed at a block boundary under a short fade),
+//  - a bypass per module that keeps the module's latency (dry signal delayed by the module's own latency, crossfaded),
+//  - the sum of the latencies reported to the host,
+//  - every module parameter exposed to the host under a prefix (du_, dc_, pa_), see ForwardParam.h.
+class SuiteProcessor : public juce::AudioProcessor, private juce::AsyncUpdater
+{
+public:
+    enum Module { Dune = 0, DeltaComp = 1, Paysage = 2, kNumModules = 3 };
+    static const char* moduleName (int m);
+    static const char* moduleShort (int m);
+    static std::array<int, 3> orderFor (int index);   // the 6 permutations, index 0 = Dune, Delta Comp, Paysage
+    static juce::StringArray orderNames();
+
+    SuiteProcessor();
+    ~SuiteProcessor() override;
+
+    void prepareToPlay (double sampleRate, int samplesPerBlock) override;
+    void releaseResources() override;
+    bool isBusesLayoutSupported (const BusesLayout&) const override;
+    void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override;
+    void setNonRealtime (bool) noexcept override;
+
+    juce::AudioProcessorEditor* createEditor() override;
+    bool hasEditor() const override { return true; }
+    const juce::String getName() const override { return "SineForma Mastering"; }
+    bool acceptsMidi() const override { return false; }
+    bool producesMidi() const override { return false; }
+    double getTailLengthSeconds() const override;
+    int getNumPrograms() override { return 1; }
+    int getCurrentProgram() override { return 0; }
+    void setCurrentProgram (int) override {}
+    const juce::String getProgramName (int) override { return {}; }
+    void changeProgramName (int, const juce::String&) override {}
+    void getStateInformation (juce::MemoryBlock&) override;
+    void setStateInformation (const void*, int) override;
+
+    juce::AudioProcessor& module (int m) { return *mods[(size_t) m]; }
+    juce::AudioParameterBool& bypassParam (int m) { return *bypass[(size_t) m]; }
+    juce::AudioParameterChoice& orderParam() { return *order; }
+    std::array<int, 3> currentOrder() const { return orderFor (order->getIndex()); }
+    int moduleLatency (int m) const { return mods[(size_t) m]->getLatencySamples(); }
+    int totalLatency() const { return reportedLatency.load(); }
+
+    // meters for the shell (peak dBFS, decayed by the editor)
+    std::atomic<float> inPeak[2] { { 0.0f }, { 0.0f } }, outPeak[2] { { 0.0f }, { 0.0f } };
+
+private:
+    void handleAsyncUpdate() override;
+    void allocateDelays();
+
+    std::array<std::unique_ptr<juce::AudioProcessor>, kNumModules> mods;
+    std::array<juce::AudioParameterBool*, kNumModules> bypass {};
+    juce::AudioParameterChoice* order = nullptr;
+
+    // bypass: dry ring per module (2 channels), delayed by the module's latency
+    struct Dry
+    {
+        std::array<std::vector<float>, 2> ring;
+        int write = 0;
+        float mix = 0.0f;   // 0 = module heard, 1 = bypassed
+    };
+    std::array<Dry, kNumModules> dry;
+    int ringSize = 0;
+    juce::AudioBuffer<float> dryIn;
+
+    int curOrder = 0;
+    float fadeGain = 1.0f, fadeStep = 0.0f;
+    double fs = 48000.0;
+    int maxBlock = 512;
+    std::atomic<int> reportedLatency { 0 }, wantedLatency { 0 };
+    juce::MidiBuffer noMidi;
+
+    JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SuiteProcessor)
+};

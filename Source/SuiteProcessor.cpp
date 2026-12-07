@@ -1,0 +1,255 @@
+#include "SuiteProcessor.h"
+#include "SuiteEditor.h"
+#include "ForwardParam.h"
+#include "../modules/dune/PluginProcessor.h"
+#include "../modules/deltacomp/PluginProcessor.h"
+#include "../modules/paysage/PluginProcessor.h"
+
+namespace
+{
+    const char* kIds[]    = { "dune", "deltacomp", "paysage" };
+    const char* kPrefix[] = { "du_", "dc_", "pa_" };
+    const char* kNames[]  = { "DUNE", "DELTA COMP", "PAYSAGE" };
+    const char* kShort[]  = { "DUNE ", "DCOMP ", "PAYS " };
+    constexpr double kRingSeconds = 8.0;   // longest module latency the bypass can follow (Dune 5.6 s IR: 2.8 s)
+}
+
+const char* SuiteProcessor::moduleName (int m)  { return kNames[juce::jlimit (0, 2, m)]; }
+const char* SuiteProcessor::moduleShort (int m) { return kShort[juce::jlimit (0, 2, m)]; }
+
+std::array<int, 3> SuiteProcessor::orderFor (int index)
+{
+    static const std::array<int, 3> perms[6] = { { 0, 1, 2 }, { 0, 2, 1 }, { 1, 0, 2 }, { 1, 2, 0 }, { 2, 0, 1 }, { 2, 1, 0 } };
+    return perms[juce::jlimit (0, 5, index)];
+}
+
+juce::StringArray SuiteProcessor::orderNames()
+{
+    juce::StringArray s;
+    for (int i = 0; i < 6; ++i)
+    {
+        const auto o = orderFor (i);
+        s.add (juce::String (kNames[o[0]]) + " > " + kNames[o[1]] + " > " + kNames[o[2]]);
+    }
+    return s;
+}
+
+SuiteProcessor::SuiteProcessor()
+    : AudioProcessor (BusesProperties().withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
+                                       .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
+{
+    mods[Dune]      = std::make_unique<MasteringEQAudioProcessor>();
+    mods[DeltaComp] = std::make_unique<DeltaCompProcessor>();
+    mods[Paysage]   = std::make_unique<PaysageProcessor>();
+
+    // the suite's own parameters first
+    auto o = std::make_unique<juce::AudioParameterChoice> (juce::ParameterID { "sf_order", 1 }, "Ordre", orderNames(), 0);
+    order = o.get();
+    addParameter (o.release());
+    for (int m = 0; m < kNumModules; ++m)
+    {
+        auto b = std::make_unique<juce::AudioParameterBool> (juce::ParameterID { juce::String ("sf_bypass_") + kIds[m], 1 },
+                                                             juce::String ("Bypass ") + kNames[m], false);
+        bypass[(size_t) m] = b.get();
+        addParameter (b.release());
+    }
+
+    // then every module parameter, in groups
+    for (int m = 0; m < kNumModules; ++m)
+    {
+        auto group = std::make_unique<juce::AudioProcessorParameterGroup> (kIds[m], kNames[m], " | ");
+        for (auto* p : mods[(size_t) m]->getParameters())
+            if (auto* rp = dynamic_cast<juce::RangedAudioParameter*> (p))
+                group->addChild (std::make_unique<ForwardParam> (*rp, kPrefix[m], kShort[m]));
+        addParameterGroup (std::move (group));
+    }
+
+    for (auto& m : mods) m->setPlayConfigDetails (2, 2, 48000.0, 512);
+}
+
+SuiteProcessor::~SuiteProcessor()
+{
+    cancelPendingUpdate();
+}
+
+bool SuiteProcessor::isBusesLayoutSupported (const BusesLayout& l) const
+{
+    return l.getMainInputChannelSet() == juce::AudioChannelSet::stereo()
+        && l.getMainOutputChannelSet() == juce::AudioChannelSet::stereo();
+}
+
+void SuiteProcessor::setNonRealtime (bool nr) noexcept
+{
+    AudioProcessor::setNonRealtime (nr);
+    for (auto& m : mods) m->setNonRealtime (nr);
+}
+
+void SuiteProcessor::allocateDelays()
+{
+    ringSize = (int) std::ceil (kRingSeconds * fs) + maxBlock + 16;
+    for (int m = 0; m < kNumModules; ++m)
+    {
+        auto& d = dry[(size_t) m];
+        for (auto& r : d.ring) r.assign ((size_t) ringSize, 0.0f);
+        d.write = 0;
+        d.mix = bypass[(size_t) m]->get() ? 1.0f : 0.0f;
+    }
+}
+
+void SuiteProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
+{
+    fs = sampleRate;
+    maxBlock = juce::jmax (1, samplesPerBlock);
+    for (auto& m : mods)
+    {
+        m->setPlayConfigDetails (2, 2, sampleRate, maxBlock);
+        m->setNonRealtime (isNonRealtime());
+        m->prepareToPlay (sampleRate, maxBlock);
+    }
+    allocateDelays();
+    dryIn.setSize (2, maxBlock, false, false, true);
+    curOrder = order->getIndex();
+    fadeGain = 1.0f; fadeStep = 0.0f;
+
+    int lat = 0;
+    for (auto& m : mods) lat += m->getLatencySamples();
+    wantedLatency = lat; reportedLatency = lat;
+    setLatencySamples (lat);
+}
+
+void SuiteProcessor::releaseResources()
+{
+    for (auto& m : mods) m->releaseResources();
+}
+
+double SuiteProcessor::getTailLengthSeconds() const
+{
+    double t = 0.0;
+    for (auto& m : mods) t += m->getTailLengthSeconds();
+    return t;
+}
+
+void SuiteProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
+{
+    juce::ScopedNoDenormals noDenormals;
+    const int n = buffer.getNumSamples();
+    if (n <= 0 || buffer.getNumChannels() < 2) return;
+    if (n > maxBlock)   // a host sent more than it announced: process in pieces
+    {
+        for (int pos = 0; pos < n; pos += maxBlock)
+        {
+            const int len = juce::jmin (maxBlock, n - pos);
+            juce::AudioBuffer<float> part (buffer.getArrayOfWritePointers(), 2, pos, len);
+            juce::MidiBuffer mb;
+            processBlock (part, mb);
+        }
+        return;
+    }
+
+    for (int c = 0; c < 2; ++c) inPeak[c] = juce::jmax (inPeak[c].load(), buffer.getMagnitude (c, 0, n));
+
+    const float bypassK = (float) std::exp (-1.0 / (0.02 * fs));   // 20 ms crossfade
+    for (int idx : orderFor (curOrder))
+    {
+        auto& d = dry[(size_t) idx];
+        auto& mod = *mods[(size_t) idx];
+
+        // dry history (always written, so the bypass can come in at any time)
+        for (int c = 0; c < 2; ++c)
+        {
+            const float* x = buffer.getReadPointer (c);
+            auto& r = d.ring[(size_t) c];
+            int w = d.write;
+            for (int i = 0; i < n; ++i) { r[(size_t) w] = x[i]; if (++w == ringSize) w = 0; }
+        }
+
+        noMidi.clear();
+        mod.processBlock (buffer, noMidi);
+
+        const float target = bypass[(size_t) idx]->get() ? 1.0f : 0.0f;
+        if (target > 0.0f || d.mix > 1.0e-6f)
+        {
+            const int lat = juce::jlimit (0, ringSize - n - 1, mod.getLatencySamples());
+            float mix = d.mix;
+            float* L = buffer.getWritePointer (0);
+            float* R = buffer.getWritePointer (1);
+            int rd = d.write - lat; if (rd < 0) rd += ringSize;
+            for (int i = 0; i < n; ++i)
+            {
+                mix = target + (mix - target) * bypassK;
+                L[i] += mix * (d.ring[0][(size_t) rd] - L[i]);
+                R[i] += mix * (d.ring[1][(size_t) rd] - R[i]);
+                if (++rd == ringSize) rd = 0;
+            }
+            d.mix = (std::abs (mix - target) < 1.0e-5f) ? target : mix;
+        }
+        d.write = (d.write + n) % ringSize;
+    }
+
+    // a new chain order: fade out, swap at the block boundary, fade in (10 ms each way)
+    const int wantOrder = order->getIndex();
+    if (wantOrder != curOrder && fadeStep >= 0.0f) fadeStep = -1.0f / (float) (0.01 * fs);
+    if (fadeStep != 0.0f || fadeGain < 1.0f)
+    {
+        for (int i = 0; i < n; ++i)
+        {
+            fadeGain = juce::jlimit (0.0f, 1.0f, fadeGain + fadeStep);
+            buffer.getWritePointer (0)[i] *= fadeGain;
+            buffer.getWritePointer (1)[i] *= fadeGain;
+        }
+        if (fadeGain <= 0.0f && fadeStep < 0.0f) { curOrder = wantOrder; fadeStep = 1.0f / (float) (0.01 * fs); }
+        else if (fadeGain >= 1.0f && fadeStep > 0.0f) fadeStep = 0.0f;
+    }
+
+    for (int c = 0; c < 2; ++c) outPeak[c] = juce::jmax (outPeak[c].load(), buffer.getMagnitude (c, 0, n));
+
+    int lat = 0;
+    for (auto& m : mods) lat += m->getLatencySamples();
+    if (lat != wantedLatency.load()) { wantedLatency = lat; triggerAsyncUpdate(); }
+}
+
+void SuiteProcessor::handleAsyncUpdate()
+{
+    const int lat = wantedLatency.load();
+    if (lat != reportedLatency.load()) { reportedLatency = lat; setLatencySamples (lat); }
+}
+
+juce::AudioProcessorEditor* SuiteProcessor::createEditor() { return new SuiteEditor (*this); }
+
+void SuiteProcessor::getStateInformation (juce::MemoryBlock& dest)
+{
+    juce::XmlElement xml ("SineFormaMastering");
+    xml.setAttribute ("version", 1);
+    xml.setAttribute ("order", order->getIndex());
+    for (int m = 0; m < kNumModules; ++m)
+    {
+        auto* e = xml.createNewChildElement ("Module");
+        e->setAttribute ("id", kIds[m]);
+        e->setAttribute ("bypass", bypass[(size_t) m]->get() ? 1 : 0);
+        juce::MemoryBlock mb;
+        mods[(size_t) m]->getStateInformation (mb);
+        e->addTextElement (mb.toBase64Encoding());
+    }
+    copyXmlToBinary (xml, dest);
+}
+
+void SuiteProcessor::setStateInformation (const void* data, int size)
+{
+    auto xml = getXmlFromBinary (data, size);
+    if (xml == nullptr || ! xml->hasTagName ("SineFormaMastering")) return;
+    *order = juce::jlimit (0, 5, xml->getIntAttribute ("order", 0));
+    for (auto* e : xml->getChildWithTagNameIterator ("Module"))
+        for (int m = 0; m < kNumModules; ++m)
+            if (e->getStringAttribute ("id") == kIds[m])
+            {
+                *bypass[(size_t) m] = e->getIntAttribute ("bypass", 0) != 0;
+                juce::MemoryBlock mb;
+                if (mb.fromBase64Encoding (e->getAllSubText().trim()) && mb.getSize() > 0)
+                    mods[(size_t) m]->setStateInformation (mb.getData(), (int) mb.getSize());
+            }
+    updateHostDisplay (ChangeDetails().withParameterInfoChanged (true));
+}
+
+#ifndef SINEFORMA_NO_ENTRY
+juce::AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new SuiteProcessor(); }
+#endif
