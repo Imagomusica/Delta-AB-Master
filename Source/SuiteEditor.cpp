@@ -33,7 +33,11 @@ SuiteEditor::SuiteEditor (SuiteProcessor& p)
         };
         playButton.onClick = [this] { proc.player.setPlaying (! proc.player.isPlaying()); };
         linkButton.onClick = [this] { askLink(); };
-        linkButton.setTooltip ("Lien YouTube ou flux audio. Aussi : glisser le lien sur la fenetre, ou Cmd+V");
+        linkButton.setButtonText ("YOUTUBE");
+        search.onPick = [this] (const juce::String& u, const juce::String&) { loadLink (u); proc.player.setPlaying (true); search.setVisible (false); };
+        search.onClose = [this] { search.setVisible (false); grabKeyboardFocus(); };
+        addChildComponent (search);
+        linkButton.setTooltip ("Recherche YouTube ou lien (Cmd+F). Aussi : glisser un lien sur la fenetre, ou Cmd+V");
         aButton.onClick = [this] { setMonitor (0); };
         bButton.onClick = [this] { setMonitor (1); };
         xButton.onClick = [this] { setMonitor (2); };
@@ -139,7 +143,7 @@ void SuiteEditor::resized()
         fileArea = f;
         openButton.setBounds (f.removeFromLeft (84));
         f.removeFromLeft (6);
-        linkButton.setBounds (f.removeFromLeft (64));
+        linkButton.setBounds (f.removeFromLeft (92));
         f.removeFromLeft (6);
         playButton.setBounds (f.removeFromLeft (90));
         auto g2 = all.reduced (0, 6).withTrimmedBottom (2);
@@ -159,6 +163,7 @@ void SuiteEditor::resized()
         posArea = f;
     }
     if (modEditor != nullptr) modEditor->setTopLeftPosition (0, topH());
+    if (search.isVisible()) search.setBounds (getLocalBounds().withTop (topH()).reduced (40, 30));
 }
 
 void SuiteEditor::paint (juce::Graphics& g)
@@ -359,15 +364,9 @@ void SuiteEditor::loadLink (const juce::String& u)
 
 void SuiteEditor::askLink()
 {
-    auto* w = new juce::AlertWindow ("Lien", "YouTube, radio, mp3, HLS...", juce::MessageBoxIconType::NoIcon, this);
-    const auto clip = juce::SystemClipboard::getTextFromClipboard().trim();
-    w->addTextEditor ("url", FilePlayer::looksLikeUrl (clip) ? clip : juce::String(), "Adresse");
-    w->addButton ("ECOUTER", 1, juce::KeyPress (juce::KeyPress::returnKey));
-    w->addButton ("ANNULER", 0, juce::KeyPress (juce::KeyPress::escapeKey));
-    w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int r)
-    {
-        if (r == 1) loadLink (w->getTextEditorContents ("url"));
-    }), true);
+    search.setBounds (getLocalBounds().withTop (topH()).reduced (40, 30));
+    search.toFront (true);
+    search.open();
 }
 
 void SuiteEditor::setMonitor (int m)
@@ -421,6 +420,7 @@ bool SuiteEditor::keyPressed (const juce::KeyPress& k)
 {
     if (! fileMode) return false;
     if (k == juce::KeyPress::spaceKey && proc.player.isLoaded()) { proc.player.setPlaying (! proc.player.isPlaying()); return true; }
+    if (k == juce::KeyPress ('f', juce::ModifierKeys::commandModifier, 0)) { askLink(); return true; }
     if (k == juce::KeyPress ('v', juce::ModifierKeys::commandModifier, 0)) { loadLink (juce::SystemClipboard::getTextFromClipboard().trim()); return true; }
     if (k == juce::KeyPress::tabKey) { setMonitor (listening == 0 ? 1 : 0); return true; }
     const auto c = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());

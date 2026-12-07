@@ -2,6 +2,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "SuiteProcessor.h"
 #include "SineFormaLook.h"
+#include "SearchPanel.h"
 
 // Shell of the suite: a SineForma bar (chain, order, bypass levers, latency, meters) above the editor of the module
 // being worked on. The module editors are the plugins' own.
@@ -63,6 +64,7 @@ private:
     juce::String abxLast;
     juce::Rectangle<int> abInfoArea;
     juce::Random rng;
+    SearchPanel search;
     juce::ComboBox bitsBox;
     juce::Rectangle<int> fileArea, posArea;
     std::unique_ptr<juce::FileChooser> chooser;

@@ -39,6 +39,29 @@ static void setP (juce::AudioProcessor& p, const juce::String& id, float v)
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    if (argc > 2 && juce::String (argv[1]) == "--url")   // link playback as in the app
+    {
+        FilePlayer pl; pl.prepare (48000.0, 512);
+        pl.loadUrl (argv[2]);
+        juce::AudioBuffer<float> b (2, 512);
+        double heard = 0, energy = 0; int blocks = 0; bool sawFile = false;
+        const auto t0 = juce::Time::getMillisecondCounter();
+        while (juce::Time::getMillisecondCounter() - t0 < 40000)
+        {
+            pump (10);
+            for (int k = 0; k < 9; ++k)   // ~ real time: 9 x 512 per 10 ms is faster, fine for a check
+            {
+                pl.fill (b); ++blocks;
+                const double e = b.getRMSLevel (0, 0, 512);
+                if (e > 1e-5) { heard += 512.0 / 48000.0; energy += e; }
+            }
+            if (! pl.isStreaming() && pl.isLoaded() && pl.file().existsAsFile()) { sawFile = true; break; }
+            if (! pl.isLoaded()) break;
+        }
+        std::printf ("titre : %s\nstatut : %s\nson entendu : %.1f s\ncache complet, lecture sur fichier : %s (%s, %.1f s)\n", pl.title().toRawUTF8(), pl.status().toRawUTF8(),
+                     heard, sawFile ? "oui" : "non", pl.file().getFullPathName().toRawUTF8(), pl.length());
+        return 0;
+    }
     if (argc > 1)   // print the bypass states of a standalone .settings file
     {
         auto xml = juce::XmlDocument::parse (juce::File (argv[1]));
