@@ -53,7 +53,15 @@ public:
 
     // standalone app: a dropped file replaces the input (see FileDeck.h)
     FilePlayer player;
-    int editorW = 0, editorH = 0, editorTab = 0;   // last window size (kept while the plugin lives)
+    int editorW = 0, editorH = 0, editorTab = 0;
+
+    // A/B in the app: A = the original (input delayed by the latency, so the switch keeps its place), B = processed,
+    // both at the same loudness (K-weighted, ITU-R BS.1770) when levelMatch is on. Off in the plugin (abEnabled false).
+    std::atomic<bool> abEnabled { false }, levelMatch { true };
+    std::atomic<int> monitor { 1 };                       // 0 = original, 1 = processed
+    std::atomic<float> loudOrig { -120.0f }, loudProc { -120.0f };
+    std::atomic<bool> loudReset { false };
+    void resetLoudness() { loudReset = true; }   // last window size (kept while the plugin lives)
 
     // offline export of a sound file through a suite that is already prepared (setNonRealtime (true), prepareToPlay at
     // the file's rate): output aligned on the input (latency removed), same length, 24 bits (TPDF dither) or 32 bits float
@@ -66,6 +74,7 @@ public:
 private:
     void handleAsyncUpdate() override;
     void allocateDelays();
+    void abOutput (juce::AudioBuffer<float>&, int n);
 
     std::array<std::unique_ptr<juce::AudioProcessor>, kNumModules> mods;
     std::array<juce::AudioParameterBool*, kNumModules> bypass {};
@@ -81,6 +90,18 @@ private:
     std::array<Dry, kNumModules> dry;
     int ringSize = 0;
     juce::AudioBuffer<float> dryIn;
+
+    struct KW
+    {
+        double b[2][3] {}, a[2][3] {}, z[2][2][2] {};   // [stage][coef], z[ch][stage][2]
+        void design (double fs);
+        double process (int ch, double x);
+    };
+    KW kwOrig, kwProc;
+    double msOrig = 0.0, msProc = 0.0, msCount = 0.0;
+    float mixOrig = 0.0f, gainOrig = 1.0f, gainProc = 1.0f;
+    std::array<std::vector<float>, 2> origRing;
+    int origWrite = 0;
 
     int curOrder = 0;
     float fadeGain = 1.0f, fadeStep = 0.0f;

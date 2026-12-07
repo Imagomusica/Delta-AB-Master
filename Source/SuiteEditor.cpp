@@ -32,10 +32,29 @@ SuiteEditor::SuiteEditor (SuiteProcessor& p)
                                   [this] (const juce::FileChooser& fc) { if (fc.getResult().existsAsFile()) loadFile (fc.getResult()); });
         };
         playButton.onClick = [this] { proc.player.setPlaying (! proc.player.isPlaying()); };
+        linkButton.onClick = [this] { askLink(); };
+        linkButton.setTooltip ("Lien YouTube ou flux audio. Aussi : glisser le lien sur la fenetre, ou Cmd+V");
+        aButton.onClick = [this] { setMonitor (0); };
+        bButton.onClick = [this] { setMonitor (1); };
+        xButton.onClick = [this] { setMonitor (2); };
+        xaButton.onClick = [this] { answerX (true); };
+        xbButton.onClick = [this] { answerX (false); };
+        matchButton.setClickingTogglesState (true);
+        matchButton.setToggleState (proc.levelMatch.load(), juce::dontSendNotification);
+        matchButton.onClick = [this] { proc.levelMatch = matchButton.getToggleState(); };
+        aButton.setTooltip ("Touche A. Tab : bascule A / B");
+        bButton.setTooltip ("Touche B. Tab : bascule A / B");
+        xButton.setTooltip ("Touche X : A ou B au hasard, a deviner");
+        for (juce::Component* c : { (juce::Component*) &linkButton, (juce::Component*) &aButton, (juce::Component*) &bButton, (juce::Component*) &xButton,
+                                    (juce::Component*) &xaButton, (juce::Component*) &xbButton, (juce::Component*) &matchButton })
+            addAndMakeVisible (c);
+        proc.abEnabled = true;
+        proc.player.onChange = [safe = juce::Component::SafePointer<SuiteEditor> (this)] { if (safe != nullptr) safe->repaint(); };
         exportButton.onClick = [this] { exportFile(); };
         bitsBox.addItem ("WAV 32 BITS FLOAT", 32);
         bitsBox.addItem ("WAV 24 BITS", 24);
         bitsBox.setSelectedId (32, juce::dontSendNotification);
+        for (auto* b : { &aButton, &bButton, &xButton }) b->setClickingTogglesState (false);
         for (juce::Component* c : { (juce::Component*) &openButton, (juce::Component*) &playButton, (juce::Component*) &exportButton, (juce::Component*) &bitsBox })
             addAndMakeVisible (c);
         playButton.setTooltip ("Barre d'espace");
@@ -115,11 +134,23 @@ void SuiteEditor::resized()
     layoutChain();
     if (fileMode)
     {
-        auto f = getLocalBounds().withTop (kBarH).withHeight (kFileH).reduced (16, 8);
+        auto all = getLocalBounds().withTop (kBarH).withHeight (kFileH).reduced (16, 0);
+        auto f = all.removeFromTop (46).reduced (0, 8);
         fileArea = f;
-        openButton.setBounds (f.removeFromLeft (90));
-        f.removeFromLeft (8);
+        openButton.setBounds (f.removeFromLeft (84));
+        f.removeFromLeft (6);
+        linkButton.setBounds (f.removeFromLeft (64));
+        f.removeFromLeft (6);
         playButton.setBounds (f.removeFromLeft (90));
+        auto g2 = all.reduced (0, 6).withTrimmedBottom (2);
+        aButton.setBounds (g2.removeFromLeft (150)); g2.removeFromLeft (6);
+        bButton.setBounds (g2.removeFromLeft (150)); g2.removeFromLeft (14);
+        xButton.setBounds (g2.removeFromLeft (60)); g2.removeFromLeft (6);
+        xaButton.setBounds (g2.removeFromLeft (70)); g2.removeFromLeft (6);
+        xbButton.setBounds (g2.removeFromLeft (70)); g2.removeFromLeft (14);
+        matchButton.setBounds (g2.removeFromRight (130));
+        g2.removeFromRight (12);
+        abInfoArea = g2;
         exportButton.setBounds (f.removeFromRight (110));
         f.removeFromRight (8);
         bitsBox.setBounds (f.removeFromRight (170).reduced (0, 3));
@@ -232,6 +263,23 @@ void SuiteEditor::paintFileStrip (juce::Graphics& g)
     auto strip = getLocalBounds().withTop (kBarH).withHeight (kFileH);
     g.setColour (sf::paper); g.fillRect (strip);
     g.setColour (sf::ink); g.fillRect (strip.removeFromBottom (2));
+    g.fillRect (strip.withTop (strip.getY() + 46).withHeight (1).reduced (16, 0));
+
+    // A/B line: loudness of both, level offset, ABX score
+    {
+        g.setFont (sf::font (11.0f, true));
+        const float lo = proc.loudOrig.load(), lp = proc.loudProc.load();
+        auto r2 = abInfoArea;
+        auto l1 = r2.removeFromTop (r2.getHeight() / 2);
+        juce::String t1 = lo > -100.0f ? "ORIGINAL " + juce::String (lo, 1) + "   TRAITE " + juce::String (lp, 1) + " LUFS   ECART "
+                                         + (lp - lo >= 0 ? "+" : "") + juce::String (lp - lo, 1) + " dB" : "A / B : ORIGINAL ET TRAITE, MEME PLACE, MEME NIVEAU";
+        g.drawText (t1, l1, juce::Justification::centredLeft);
+        g.setFont (sf::font (11.0f));
+        juce::String t2 = abxTrials > 0 ? "ABX " + juce::String (abxRight) + " / " + juce::String (abxTrials) + "   p = " + juce::String (abxP(), 3)
+                                          + (abxLast.isNotEmpty() ? "   (" + abxLast + ")" : juce::String())
+                                        : juce::String ("X : A ou B au hasard, puis X = A ou X = B");
+        g.drawText (t2, r2, juce::Justification::centredLeft);
+    }
 
     auto& pl = proc.player;
     auto r = posArea;
@@ -239,12 +287,27 @@ void SuiteEditor::paintFileStrip (juce::Graphics& g)
     g.setFont (sf::font (11.0f, true));
     if (! pl.isLoaded())
     {
-        g.drawText (rendering ? "EXPORT EN COURS" : "GLISSER UN FICHIER AUDIO ICI (WAV, AIFF, FLAC)", posArea, juce::Justification::centredLeft);
+        const auto st = pl.status();
+        g.drawText (st.isNotEmpty() ? st.toUpperCase() : rendering ? juce::String ("EXPORT EN COURS")
+                                    : juce::String ("GLISSER UN FICHIER AUDIO OU UN LIEN ICI (OU CMD+V)"), posArea, juce::Justification::centredLeft);
+        return;
+    }
+    if (pl.isStreaming())
+    {
+        const auto st = pl.status();
+        g.drawText (pl.title().toUpperCase(), info.withTrimmedRight (240), juce::Justification::left);
+        g.setFont (sf::font (11.0f));
+        const double p = pl.position();
+        g.drawText ((st.isNotEmpty() ? st.toUpperCase() + "   " : juce::String()) + "LIEN " + juce::String ((int) (p / 60)) + ":" + juce::String (std::fmod (p, 60.0), 1).paddedLeft ('0', 4)
+                    + "   +" + juce::String (pl.bufferedSeconds(), 0) + " s en avance", info, juce::Justification::right);
+        auto bar = r.withTrimmedTop (3);
+        g.drawRect (bar, 1);
+        g.fillRect (bar.withWidth (juce::roundToInt (bar.getWidth() * juce::jlimit (0.0, 1.0, pl.bufferedSeconds() / 40.0))).reduced (0, bar.getHeight() / 3));
         return;
     }
     auto t = [] (double s) { const int m = (int) (s / 60.0); return juce::String (m) + ":" + juce::String (s - 60.0 * m, 1).paddedLeft ('0', 4); };
     const double len = juce::jmax (0.001, pl.length()), pos = juce::jlimit (0.0, len, pl.position());
-    g.drawText (pl.file().getFileName().toUpperCase(), info.withTrimmedRight (200), juce::Justification::left);
+    g.drawText (pl.title().toUpperCase(), info.withTrimmedRight (200), juce::Justification::left);
     g.setFont (sf::font (11.0f));
     g.drawText (t (pos) + " / " + t (len) + "   " + juce::String (pl.fileRate() / 1000.0, 1) + " kHz " + juce::String (pl.fileBits()) + " b",
                 info, juce::Justification::right);
@@ -258,13 +321,20 @@ bool SuiteEditor::isInterestedInFileDrag (const juce::StringArray& files)
 {
     if (! fileMode) return false;
     for (auto& f : files)
-        if (proc.player.formats.findFormatForFileExtension (juce::File (f).getFileExtension()) != nullptr) return true;
+        if (proc.player.formats.findFormatForFileExtension (juce::File (f).getFileExtension()) != nullptr || juce::File (f).hasFileExtension ("webloc;url")) return true;
     return false;
 }
 
 void SuiteEditor::filesDropped (const juce::StringArray& files, int, int)
 {
     dragOver = false;
+    for (auto& f : files)
+        if (juce::File (f).hasFileExtension ("webloc;url"))
+        {
+            auto u = juce::File (f).hasFileExtension ("webloc") ? FilePlayer::urlFromWebloc (juce::File (f))
+                                                                 : juce::File (f).loadFileAsString().fromFirstOccurrenceOf ("URL=", false, false).upToFirstOccurrenceOf ("\n", false, false).trim();
+            if (u.isNotEmpty()) { loadLink (u); return; }
+        }
     for (auto& f : files)
         if (proc.player.formats.findFormatForFileExtension (juce::File (f).getFileExtension()) != nullptr) { loadFile (juce::File (f)); break; }
     repaint();
@@ -275,7 +345,68 @@ void SuiteEditor::loadFile (const juce::File& f)
     juce::String err;
     if (! proc.player.load (f, err))
         juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "SineForma Mastering", err);
+    proc.resetLoudness();
     repaint();
+}
+
+void SuiteEditor::loadLink (const juce::String& u)
+{
+    if (! FilePlayer::looksLikeUrl (u)) return;
+    proc.player.loadUrl (u);
+    proc.resetLoudness();
+    repaint();
+}
+
+void SuiteEditor::askLink()
+{
+    auto* w = new juce::AlertWindow ("Lien", "YouTube, radio, mp3, HLS...", juce::MessageBoxIconType::NoIcon, this);
+    const auto clip = juce::SystemClipboard::getTextFromClipboard().trim();
+    w->addTextEditor ("url", FilePlayer::looksLikeUrl (clip) ? clip : juce::String(), "Adresse");
+    w->addButton ("ECOUTER", 1, juce::KeyPress (juce::KeyPress::returnKey));
+    w->addButton ("ANNULER", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+    w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w] (int r)
+    {
+        if (r == 1) loadLink (w->getTextEditorContents ("url"));
+    }), true);
+}
+
+void SuiteEditor::setMonitor (int m)
+{
+    if (m == 2)
+    {
+        if (! xDrawn) { xIsOriginal = rng.nextBool(); xDrawn = true; }
+        proc.monitor = xIsOriginal ? 0 : 1;
+    }
+    else proc.monitor = m;
+    listening = m;
+    aButton.setToggleState (m == 0, juce::dontSendNotification);
+    bButton.setToggleState (m == 1, juce::dontSendNotification);
+    xButton.setToggleState (m == 2, juce::dontSendNotification);
+    repaint();
+}
+
+void SuiteEditor::answerX (bool saysOriginal)
+{
+    if (! xDrawn) { setMonitor (2); return; }
+    ++abxTrials;
+    const bool right = saysOriginal == xIsOriginal;
+    if (right) ++abxRight;
+    abxLast = juce::String (right ? "juste" : "faux") + " : X etait " + (xIsOriginal ? "A" : "B");
+    xDrawn = false;
+    if (listening == 2) setMonitor (2);   // a new X at once
+    repaint();
+}
+
+double SuiteEditor::abxP() const   // one-sided binomial, chance = 1/2
+{
+    double p = 0.0;
+    for (int k = abxRight; k <= abxTrials; ++k)
+    {
+        double c = 1.0;
+        for (int i = 0; i < k; ++i) c = c * (abxTrials - i) / (i + 1);
+        p += c * std::pow (0.5, abxTrials);
+    }
+    return p;
 }
 
 void SuiteEditor::mouseDown (const juce::MouseEvent& e)
@@ -288,7 +419,17 @@ void SuiteEditor::mouseDrag (const juce::MouseEvent& e) { mouseDown (e); }
 
 bool SuiteEditor::keyPressed (const juce::KeyPress& k)
 {
-    if (fileMode && k == juce::KeyPress::spaceKey && proc.player.isLoaded()) { proc.player.setPlaying (! proc.player.isPlaying()); return true; }
+    if (! fileMode) return false;
+    if (k == juce::KeyPress::spaceKey && proc.player.isLoaded()) { proc.player.setPlaying (! proc.player.isPlaying()); return true; }
+    if (k == juce::KeyPress ('v', juce::ModifierKeys::commandModifier, 0)) { loadLink (juce::SystemClipboard::getTextFromClipboard().trim()); return true; }
+    if (k == juce::KeyPress::tabKey) { setMonitor (listening == 0 ? 1 : 0); return true; }
+    const auto c = juce::CharacterFunctions::toLowerCase (k.getTextCharacter());
+    if (! k.getModifiers().isAnyModifierKeyDown())
+    {
+        if (c == 'a') { setMonitor (0); return true; }
+        if (c == 'b') { setMonitor (1); return true; }
+        if (c == 'x') { setMonitor (2); return true; }
+    }
     return false;
 }
 
@@ -335,10 +476,18 @@ void SuiteEditor::exportFile()
 {
     auto& pl = proc.player;
     if (! pl.isLoaded()) { openButton.triggerClick(); return; }
+    if (pl.isStreaming())
+    {
+        juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::InfoIcon, "Export", "Le lien arrive encore : l'export sera possible quand il sera complet (un direct ne finit jamais).");
+        return;
+    }
     if (rendering) return;
     const juce::File in = pl.file();
     const int bits = bitsBox.getSelectedId() == 24 ? 24 : 32;
-    const juce::File suggested = in.getSiblingFile (in.getFileNameWithoutExtension() + " - SineForma.wav");
+    const bool fromLink = in.getParentDirectory().getFileName() == "liens";
+    const juce::File suggested = fromLink ? juce::File::getSpecialLocation (juce::File::userDesktopDirectory)
+                                                .getChildFile (juce::File::createLegalFileName (pl.title()).substring (0, 80) + " - SineForma.wav")
+                                          : in.getSiblingFile (in.getFileNameWithoutExtension() + " - SineForma.wav");
     chooser = std::make_unique<juce::FileChooser> ("Exporter le fichier traite", suggested, "*.wav");
     chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::warnAboutOverwriting,
         [this, in, bits] (const juce::FileChooser& fc)
@@ -373,7 +522,11 @@ void SuiteEditor::timerCallback()
     };
     for (int c = 0; c < 2; ++c) { decay (inDb[c], proc.inPeak[c]); decay (outDb[c], proc.outPeak[c]); }
     if (proc.currentOrder() != lastOrder) layoutChain();
-    if (fileMode) playButton.setButtonText (proc.player.isPlaying() ? "STOP" : "LECTURE");
+    if (fileMode)
+    {
+        playButton.setButtonText (proc.player.isPlaying() ? "STOP" : "LECTURE");
+        repaint (0, kBarH, getWidth(), kFileH);
+    }
     repaint (0, 0, getWidth(), topH());
 }
 

@@ -84,9 +84,44 @@ void SuiteProcessor::setNonRealtime (bool nr) noexcept
     for (auto& m : mods) m->setNonRealtime (nr);
 }
 
+void SuiteProcessor::KW::design (double fs)
+{
+    {   // high shelf
+        const double f0 = 1681.974450955533, G = 3.999843853973347, Q = 0.7071752369554196;
+        const double K = std::tan (juce::MathConstants<double>::pi * f0 / fs), Vh = std::pow (10.0, G / 20.0), Vb = std::pow (Vh, 0.4996667741545416);
+        const double a0 = 1.0 + K / Q + K * K;
+        b[0][0] = (Vh + Vb * K / Q + K * K) / a0; b[0][1] = 2.0 * (K * K - Vh) / a0; b[0][2] = (Vh - Vb * K / Q + K * K) / a0;
+        a[0][1] = 2.0 * (K * K - 1.0) / a0; a[0][2] = (1.0 - K / Q + K * K) / a0;
+    }
+    {   // high pass
+        const double f0 = 38.13547087602444, Q = 0.5003270373238773;
+        const double K = std::tan (juce::MathConstants<double>::pi * f0 / fs), a0 = 1.0 + K / Q + K * K;
+        b[1][0] = 1.0; b[1][1] = -2.0; b[1][2] = 1.0;
+        a[1][1] = 2.0 * (K * K - 1.0) / a0; a[1][2] = (1.0 - K / Q + K * K) / a0;
+    }
+    std::memset (z, 0, sizeof (z));
+}
+
+double SuiteProcessor::KW::process (int ch, double x)
+{
+    for (int s = 0; s < 2; ++s)   // transposed direct form II
+    {
+        auto& zz = z[ch][s];
+        const double y = b[s][0] * x + zz[0];
+        zz[0] = b[s][1] * x - a[s][1] * y + zz[1];
+        zz[1] = b[s][2] * x - a[s][2] * y;
+        x = y;
+    }
+    return x;
+}
+
 void SuiteProcessor::allocateDelays()
 {
     ringSize = (int) std::ceil (kRingSeconds * fs) + maxBlock + 16;
+    for (auto& r : origRing) r.assign ((size_t) ringSize, 0.0f);
+    origWrite = 0;
+    kwOrig.design (fs); kwProc.design (fs);
+    msOrig = msProc = msCount = 0.0;
     for (int m = 0; m < kNumModules; ++m)
     {
         auto& d = dry[(size_t) m];
@@ -149,6 +184,15 @@ void SuiteProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
     }
 
     player.fill (buffer);   // standalone: the dropped file in place of the audio input
+    const bool ab = abEnabled.load();
+    if (ab)
+        for (int c = 0; c < 2; ++c)
+        {
+            const float* x = buffer.getReadPointer (c);
+            auto& r = origRing[(size_t) c];
+            int w = origWrite;
+            for (int i = 0; i < n; ++i) { r[(size_t) w] = x[i]; if (++w == ringSize) w = 0; }
+        }
     for (int c = 0; c < 2; ++c) inPeak[c] = juce::jmax (inPeak[c].load(), buffer.getMagnitude (c, 0, n));
 
     const float bypassK = (float) std::exp (-1.0 / (0.02 * fs));   // 20 ms crossfade
@@ -204,11 +248,65 @@ void SuiteProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiB
         else if (fadeGain >= 1.0f && fadeStep > 0.0f) fadeStep = 0.0f;
     }
 
+    if (ab) abOutput (buffer, n);
+    else if (mixOrig != 0.0f) mixOrig = 0.0f;
+
     for (int c = 0; c < 2; ++c) outPeak[c] = juce::jmax (outPeak[c].load(), buffer.getMagnitude (c, 0, n));
 
     int lat = 0;
     for (auto& m : mods) lat += m->getLatencySamples();
     if (lat != wantedLatency.load()) { wantedLatency = lat; triggerAsyncUpdate(); }
+}
+
+void SuiteProcessor::abOutput (juce::AudioBuffer<float>& buffer, int n)
+{
+    int lat = 0;
+    for (auto& m : mods) lat += m->getLatencySamples();
+    lat = juce::jlimit (0, ringSize - n - 1, lat);
+    int rd = origWrite - lat; if (rd < 0) rd += ringSize;
+    float* L = buffer.getWritePointer (0);
+    float* R = buffer.getWritePointer (1);
+
+    if (loudReset.exchange (false)) { msOrig = msProc = msCount = 0.0; loudOrig = -120.0f; loudProc = -120.0f; }
+    // loudness of both, K-weighted: running mean from the start, then a 20 s memory; silent blocks do not count
+    double eo = 0.0, ep = 0.0;
+    for (int i = 0, r = rd; i < n; ++i)
+    {
+        const double ol = kwOrig.process (0, origRing[0][(size_t) r]), orr = kwOrig.process (1, origRing[1][(size_t) r]);
+        const double pl = kwProc.process (0, L[i]), pr = kwProc.process (1, R[i]);
+        eo += ol * ol + orr * orr; ep += pl * pl + pr * pr;
+        if (++r == ringSize) r = 0;
+    }
+    eo /= n; ep /= n;
+    if (eo > 1e-8 || ep > 1e-8)
+    {
+        msCount = juce::jmin (msCount + n, 20.0 * fs);
+        const double k = n / msCount;
+        msOrig += k * (eo - msOrig); msProc += k * (ep - msProc);
+        loudOrig = (float) (-0.691 + 10.0 * std::log10 (msOrig + 1e-12));
+        loudProc = (float) (-0.691 + 10.0 * std::log10 (msProc + 1e-12));
+    }
+    float go = 1.0f, gp = 1.0f;
+    if (levelMatch.load() && msCount > 0.5 * fs)
+    {
+        const float d = juce::jlimit (-24.0f, 24.0f, loudProc.load() - loudOrig.load());   // processed louder: bring it down, never up
+        if (d > 0.0f) gp = juce::Decibels::decibelsToGain (-d); else go = juce::Decibels::decibelsToGain (d);
+    }
+
+    const float target = monitor.load() == 0 ? 1.0f : 0.0f;
+    const float kMix = (float) std::exp (-1.0 / (0.004 * fs));    // ~10 ms switch, no click
+    const float kGain = (float) std::exp (-1.0 / (0.2 * fs));
+    for (int i = 0; i < n; ++i)
+    {
+        mixOrig = target + (mixOrig - target) * kMix;
+        gainOrig = go + (gainOrig - go) * kGain;
+        gainProc = gp + (gainProc - gp) * kGain;
+        const float a = mixOrig * gainOrig, b = (1.0f - mixOrig) * gainProc;
+        L[i] = a * origRing[0][(size_t) rd] + b * L[i];
+        R[i] = a * origRing[1][(size_t) rd] + b * R[i];
+        if (++rd == ringSize) rd = 0;
+    }
+    origWrite = (origWrite + n) % ringSize;
 }
 
 void SuiteProcessor::handleAsyncUpdate()

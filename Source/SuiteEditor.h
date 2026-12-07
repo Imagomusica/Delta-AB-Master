@@ -8,7 +8,8 @@
 class SuiteEditor : public juce::AudioProcessorEditor,
                     private juce::Timer,
                     private juce::ComponentListener,
-                    public juce::FileDragAndDropTarget
+                    public juce::FileDragAndDropTarget,
+                    public juce::TextDragAndDropTarget
 {
 public:
     explicit SuiteEditor (SuiteProcessor&);
@@ -20,13 +21,17 @@ public:
     void showModule (int m);
     int shownModule() const { return shown; }
     static constexpr int kBarH = 84;
-    static constexpr int kFileH = 44;   // file strip, standalone app only
+    static constexpr int kFileH = 92;   // file strip, standalone app only
     int topH() const { return kBarH + (fileMode ? kFileH : 0); }
 
     bool isInterestedInFileDrag (const juce::StringArray&) override;
     void fileDragEnter (const juce::StringArray&, int, int) override { dragOver = true; repaint(); }
     void fileDragExit (const juce::StringArray&) override { dragOver = false; repaint(); }
     void filesDropped (const juce::StringArray&, int, int) override;
+    bool isInterestedInTextDrag (const juce::String& t) override { return fileMode && FilePlayer::looksLikeUrl (t); }
+    void textDragEnter (const juce::String&, int, int) override { dragOver = true; repaint(); }
+    void textDragExit (const juce::String&) override { dragOver = false; repaint(); }
+    void textDropped (const juce::String& t, int, int) override { dragOver = false; loadLink (t); }
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
     bool keyPressed (const juce::KeyPress&) override;
@@ -38,6 +43,11 @@ private:
     void fitToModule();
 
     void loadFile (const juce::File&);
+    void loadLink (const juce::String&);
+    void askLink();
+    void setMonitor (int m);      // 0 = A original, 1 = B processed, 2 = X
+    void answerX (bool saysOriginal);
+    double abxP() const;
     void exportFile();
     void paintFileStrip (juce::Graphics&);
     void drawModulometer (juce::Graphics&, juce::Rectangle<int>, const char* label, float dbL, float dbR);
@@ -45,7 +55,14 @@ private:
     SuiteProcessor& proc;
     const bool fileMode;
     bool dragOver = false;
-    juce::TextButton openButton { "OUVRIR" }, playButton { "LECTURE" }, exportButton { "EXPORTER" };
+    juce::TextButton openButton { "OUVRIR" }, linkButton { "LIEN" }, playButton { "LECTURE" }, exportButton { "EXPORTER" };
+    juce::TextButton aButton { "A  ORIGINAL" }, bButton { "B  TRAITE" }, xButton { "X" }, xaButton { "X = A" }, xbButton { "X = B" }, matchButton { "NIVEAU EGAL" };
+    int listening = 1;            // what the buttons show: 0 A, 1 B, 2 X
+    bool xIsOriginal = false, xDrawn = false;
+    int abxTrials = 0, abxRight = 0;
+    juce::String abxLast;
+    juce::Rectangle<int> abInfoArea;
+    juce::Random rng;
     juce::ComboBox bitsBox;
     juce::Rectangle<int> fileArea, posArea;
     std::unique_ptr<juce::FileChooser> chooser;
