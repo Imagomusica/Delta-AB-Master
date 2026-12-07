@@ -14,7 +14,7 @@ SuiteEditor::SuiteEditor (SuiteProcessor& p)
         addAndMakeVisible (t);
 
         levers[(size_t) m] = std::make_unique<sf::Lever> (juce::String ("Bypass ") + SuiteProcessor::moduleName (m));
-        levers[(size_t) m]->setTooltip ("Haut : en service. Bas : bypass (latence conservée)");
+        levers[(size_t) m]->setTooltip (juce::String::fromUTF8 ("ON : en service. OFF : bypass (latence conservée)"));
         addAndMakeVisible (*levers[(size_t) m]);
         leverAtt[(size_t) m] = std::make_unique<juce::ButtonParameterAttachment> (proc.bypassParam (m), *levers[(size_t) m]);
     }
@@ -94,7 +94,7 @@ void SuiteEditor::layoutChain()
     {
         const int m = o[(size_t) k];
         auto s = r.removeFromLeft (slot).reduced (k == 0 ? 0 : 14, 0).withTrimmedRight (k == 2 ? 0 : 14);
-        levers[(size_t) m]->setBounds (s.removeFromRight (30).reduced (0, 2));
+        levers[(size_t) m]->setBounds (s.removeFromRight (54));
         s.removeFromRight (6);
         tabs[(size_t) m].setBounds (s);
     }

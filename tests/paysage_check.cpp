@@ -1,0 +1,98 @@
+// Does Paysage act inside the suite, in real time (standalone / DAW playback), as the bare plugin does?
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+#include "../Source/SuiteProcessor.h"
+#include "../modules/paysage/PluginProcessor.h"
+#include <cstdio>
+#include <random>
+#include <thread>
+
+static void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+static juce::AudioBuffer<float> sig (int n)
+{
+    juce::AudioBuffer<float> b (2, n); std::mt19937 r (7); std::normal_distribution<float> nd;
+    float s[2] {}; for (int i = 0; i < n; ++i) for (int c = 0; c < 2; ++c) { s[c] = 0.97f * s[c] + 0.03f * nd (r) * 6; b.setSample (c, i, 0.25f * s[c] + 0.03f * nd (r) + (c ? 0.1f : -0.1f) * std::sin (0.01f * i)); }
+    return b;
+}
+static void runRT (juce::AudioProcessor& p, juce::AudioBuffer<float>& io, int block)
+{
+    juce::MidiBuffer mb;
+    for (int pos = 0; pos < io.getNumSamples(); pos += block)
+    {
+        juce::AudioBuffer<float> part (io.getArrayOfWritePointers(), 2, pos, juce::jmin (block, io.getNumSamples() - pos));
+        p.processBlock (part, mb);
+        if ((pos / block) % 8 == 0) pump (1);   // message thread alive, like an app
+    }
+}
+static double rmsDiffDb (const juce::AudioBuffer<float>& a, const juce::AudioBuffer<float>& b, int from)
+{
+    double e = 0, r = 0;
+    for (int c = 0; c < 2; ++c) for (int i = from; i < a.getNumSamples(); ++i) { double d = a.getSample (c, i) - b.getSample (c, i); e += d * d; r += (double) a.getSample (c, i) * a.getSample (c, i); }
+    return 10 * std::log10 ((e + 1e-30) / (r + 1e-30));
+}
+static void setP (juce::AudioProcessor& p, const juce::String& id, float v)
+{
+    for (auto* q : p.getParameters()) if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (q)) if (r->paramID == id) { r->beginChangeGesture(); r->setValueNotifyingHost (r->convertTo0to1 (v)); r->endChangeGesture(); return; }
+    std::printf ("  ?? %s\n", id.toRawUTF8());
+}
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI gui;
+    if (argc > 1)   // print the bypass states of a standalone .settings file
+    {
+        auto xml = juce::XmlDocument::parse (juce::File (argv[1]));
+        juce::MemoryBlock mb;
+        for (auto* v : xml->getChildIterator()) if (v->getStringAttribute ("name") == "filterState") mb.fromBase64Encoding (v->getStringAttribute ("val"));
+        SuiteProcessor s; s.setStateInformation (mb.getData(), (int) mb.getSize());
+        if (argc > 2 && juce::String (argv[2]) == "paysage-on")   // switch Paysage on in that file
+        {
+            s.bypassParam (2).setValueNotifyingHost (0.0f);
+            juce::MemoryBlock out; s.getStateInformation (out);
+            for (auto* v : xml->getChildIterator()) if (v->getStringAttribute ("name") == "filterState") v->setAttribute ("val", out.toBase64Encoding());
+            xml->writeTo (juce::File (argv[1]));
+        }
+        for (int m = 0; m < 3; ++m) std::printf ("%s : %s\n", SuiteProcessor::moduleName (m), s.bypassParam (m).get() ? "OFF (bypass)" : "ON");
+        return 0;
+    }
+    const double fs = 48000; const int block = 512;
+    const auto in = sig ((int) fs * 8);
+    const bool offline = getenv ("OFFLINE") != nullptr;
+    struct Case { const char* name; std::vector<std::pair<const char*, float>> p; };
+    const Case cases[] = {
+        { "defauts", {} },
+        { "bande 1 +6 dB", { { "b1_gain", 6.0f } } },
+        { "3 bandes +6/-6/+6, contrast +6, width 150", { { "b1_gain", 6.0f }, { "b2_gain", -6.0f }, { "b3_gain", 6.0f }, { "contrast", 6.0f }, { "width", 150.0f } } },
+        { "harmoniques 60 %", { { "harm_on", 1 }, { "harm_amt", 60 } } },
+        { "transient focus 80", { { "tr_on", 1 }, { "tr_focus", 80 } } },
+        { "sortie -6 dB", { { "out", -6 } } },
+        { "contrast +6 seul", { { "contrast", 6.0f } } },
+        { "width 150 seul", { { "width", 150.0f } } },
+    };
+    for (auto& cs : cases)
+    {
+        // suite with Dune and Delta Comp bypassed, settings set while playing (as with the knobs), through the module's own parameters
+        SuiteProcessor s; s.bypassParam (0).setValueNotifyingHost (1); s.bypassParam (1).setValueNotifyingHost (1);
+        s.setPlayConfigDetails (2, 2, fs, block); s.setNonRealtime (offline); s.prepareToPlay (fs, block); pump (300);
+        auto warm = in; runRT (s, warm, block);
+        for (auto& [id, v] : cs.p) setP (s.module (2), id, v);
+        pump (800); std::this_thread::sleep_for (std::chrono::milliseconds (1500)); pump (300);
+        auto on = in; runRT (s, on, block);
+        s.bypassParam (2).setValueNotifyingHost (1); pump (100);
+        auto tmp = in; runRT (s, tmp, block);
+        auto off = in; runRT (s, off, block);
+        // bare Paysage, same settings, real time
+        PaysageProcessor bare; bare.setPlayConfigDetails (2, 2, fs, block); bare.setNonRealtime (offline); bare.prepareToPlay (fs, block); pump (300);
+        auto w2 = in; runRT (bare, w2, block);
+        for (auto& [id, v] : cs.p) setP (bare, id, v);
+        pump (800); std::this_thread::sleep_for (std::chrono::milliseconds (1500)); pump (300);
+        auto b = in; runRT (bare, b, block);
+        // bare is not delayed by the bypassed Dune/DComp: shift by their latency
+        const int pre = s.module (0).getLatencySamples() + s.module (1).getLatencySamples();
+        juce::AudioBuffer<float> bs (2, in.getNumSamples()); bs.clear();
+        for (int c = 0; c < 2; ++c) bs.copyFrom (c, pre, b, c, 0, in.getNumSamples() - pre);
+        std::printf ("%-45s actif vs bypass : %7.1f dB   suite vs Paysage seul : %7.1f dB  (lat PAYS %d)\n", cs.name,
+                     rmsDiffDb (off, on, (int) fs * 2), rmsDiffDb (bs, on, (int) fs * 2), s.module (2).getLatencySamples());
+    }
+    return 0;
+}

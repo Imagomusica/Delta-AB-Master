@@ -61,7 +61,7 @@ target_link_libraries(SineFormaMastering
 # Tests: suite == the three plugins in series, bypass, forwarded parameters, state, order; editor snapshots
 option(SINEFORMA_TESTS "Build the suite tests" ON)
 if(SINEFORMA_TESTS)
-    foreach(t suite_tests suite_snap)
+    foreach(t suite_tests suite_snap paysage_check)
         juce_add_console_app(${t} PRODUCT_NAME "${t}")
         target_sources(${t} PRIVATE tests/${t}.cpp Source/SuiteProcessor.cpp Source/SuiteEditor.cpp Source/FileDeck.cpp ${SF_MODULE_SOURCES})
         target_include_directories(${t} PRIVATE shared)

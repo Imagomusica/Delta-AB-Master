@@ -118,22 +118,25 @@ namespace sf
         drawNagraKnob (g, x, y, w, h, pos, a0, a1, s.getMinimum() < 0.0 && s.getMaximum() > 0.0, ink, paper, grey, s.isEnabled());
     }
 
-    // Nagra lever toggle (up = in, down = bypassed)
+    // module on/off switch: ON = black box, white text; OFF = outlined, crossed (bypassed, latency kept)
     struct Lever : juce::Button
     {
         explicit Lever (const juce::String& n) : juce::Button (n) { setClickingTogglesState (true); }
         void paintButton (juce::Graphics& g, bool over, bool) override
         {
-            auto r = getLocalBounds().toFloat().reduced (2.0f);
-            const bool up = ! getToggleState();
+            auto r = getLocalBounds().toFloat().reduced (1.0f);
+            const bool on = ! getToggleState();
             g.setColour (ink);
-            g.drawRect (r, over ? 2.5f : 1.5f);
-            const auto c = r.getCentre();
-            const float rr = juce::jmin (r.getWidth(), r.getHeight()) * 0.16f;
-            g.fillEllipse (c.x - rr, c.y - rr, rr * 2.0f, rr * 2.0f);
-            const float tipY = up ? r.getY() + r.getHeight() * 0.14f : r.getBottom() - r.getHeight() * 0.14f;
-            g.drawLine (c.x, c.y, c.x, tipY, 4.0f);
-            g.fillEllipse (c.x - rr * 0.9f, tipY - rr * 0.9f, rr * 1.8f, rr * 1.8f);
+            if (on) g.fillRect (r);
+            else
+            {
+                g.setColour (paper); g.fillRect (r); g.setColour (ink);
+                g.drawLine (r.getX(), r.getBottom(), r.getRight(), r.getY(), 1.0f);
+            }
+            g.drawRect (r, over ? 3.0f : 2.0f);
+            g.setColour (on ? paper : ink);
+            g.setFont (font (juce::jmin (15.0f, r.getHeight() * 0.48f), true));
+            g.drawText (on ? "ON" : "OFF", r, juce::Justification::centred);
         }
     };
 }
