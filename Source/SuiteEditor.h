@@ -40,6 +40,7 @@ private:
     void loadFile (const juce::File&);
     void exportFile();
     void paintFileStrip (juce::Graphics&);
+    void drawModulometer (juce::Graphics&, juce::Rectangle<int>, const char* label, float dbL, float dbR);
 
     SuiteProcessor& proc;
     const bool fileMode;
@@ -60,4 +61,20 @@ private:
     std::array<int, 3> lastOrder { -1, -1, -1 };
     float inDb[2] { -120, -120 }, outDb[2] { -120, -120 };
     juce::Rectangle<int> chainArea, meterArea, latArea;
+};
+
+// What the host or the app window shows: the SuiteEditor at its natural size, scaled to fit a resizable window.
+class ScaledSuiteEditor : public juce::AudioProcessorEditor, private juce::ComponentListener
+{
+public:
+    explicit ScaledSuiteEditor (SuiteProcessor&);
+    ~ScaledSuiteEditor() override;
+    void paint (juce::Graphics& g) override { g.fillAll (juce::Colours::black); }
+    void resized() override;
+    SuiteEditor& inner() { return content; }
+
+private:
+    void componentMovedOrResized (juce::Component&, bool, bool) override { resized(); }
+    SuiteProcessor& proc;
+    SuiteEditor content;
 };

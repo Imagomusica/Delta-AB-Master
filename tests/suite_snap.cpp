@@ -9,7 +9,7 @@ int main (int argc, char** argv)
     proc.prepareToPlay (48000.0, 512);
     proc.bypassParam (SuiteProcessor::Paysage).setValueNotifyingHost (1.0f);
     const juce::String dir = argc > 1 ? argv[1] : ".";
-    auto ed = std::make_unique<SuiteEditor> (proc);
+    auto outer = std::make_unique<ScaledSuiteEditor> (proc); auto* ed = &outer->inner();
     const char* names[] = { "dune", "deltacomp", "paysage" };
     for (int m = 0; m < 3; ++m)
     {

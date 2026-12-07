@@ -217,13 +217,14 @@ void SuiteProcessor::handleAsyncUpdate()
     if (lat != reportedLatency.load()) { reportedLatency = lat; setLatencySamples (lat); }
 }
 
-juce::AudioProcessorEditor* SuiteProcessor::createEditor() { return new SuiteEditor (*this); }
+juce::AudioProcessorEditor* SuiteProcessor::createEditor() { return new ScaledSuiteEditor (*this); }
 
 void SuiteProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
     juce::XmlElement xml ("SineFormaMastering");
     xml.setAttribute ("version", 1);
     xml.setAttribute ("order", order->getIndex());
+    if (editorW > 0) { xml.setAttribute ("editorW", editorW); xml.setAttribute ("editorH", editorH); }
     for (int m = 0; m < kNumModules; ++m)
     {
         auto* e = xml.createNewChildElement ("Module");
@@ -241,6 +242,7 @@ void SuiteProcessor::setStateInformation (const void* data, int size)
     auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName ("SineFormaMastering")) return;
     *order = juce::jlimit (0, 5, xml->getIntAttribute ("order", 0));
+    editorW = xml->getIntAttribute ("editorW", editorW); editorH = xml->getIntAttribute ("editorH", editorH);
     for (auto* e : xml->getChildWithTagNameIterator ("Module"))
         for (int m = 0; m < kNumModules; ++m)
             if (e->getStringAttribute ("id") == kIds[m])

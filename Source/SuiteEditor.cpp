@@ -73,7 +73,7 @@ void SuiteEditor::showModule (int m)
 
 void SuiteEditor::fitToModule()
 {
-    const int w = juce::jmax (1000, modEditor != nullptr ? modEditor->getWidth() : 1000);
+    const int w = juce::jmax (1240, modEditor != nullptr ? modEditor->getWidth() : 1000);
     const int h = topH() + (modEditor != nullptr ? modEditor->getHeight() : 600);
     if (w != getWidth() || h != getHeight()) setSize (w, h);
     else resized();
@@ -104,9 +104,9 @@ void SuiteEditor::resized()
 {
     auto bar = getLocalBounds().removeFromTop (kBarH).reduced (16, 0);
     bar.removeFromLeft (190);                         // SINEFORMA mark
-    meterArea = bar.removeFromRight (120).reduced (0, 18);
+    meterArea = bar.removeFromRight (250).reduced (0, 7);
     bar.removeFromRight (16);
-    latArea = bar.removeFromRight (150);
+    latArea = bar.removeFromRight (120);
     bar.removeFromRight (16);
     auto top = bar.withTrimmedTop (14).withHeight (34);
     chainArea = top;
@@ -163,23 +163,67 @@ void SuiteEditor::paint (juce::Graphics& g)
     g.setFont (sf::font (11.0f));
     g.drawText (juce::String (lat) + " ech.", latArea.withTrimmedTop (54).withHeight (14), juce::Justification::left);
 
-    // meters: IN L R, OUT L R, -60..0 dBFS, solid black bars
+    // Nagra modulometers: IN and OUT, two needles each (L full, R hollow tip), peak dBFS, -40..+3
     auto m = meterArea;
-    const int colW = m.getWidth() / 4;
-    const float vals[4] = { inDb[0], inDb[1], outDb[0], outDb[1] };
-    for (int i = 0; i < 4; ++i)
-    {
-        auto col = m.removeFromLeft (colW).reduced (i % 2 == 0 ? 2 : 1, 0).withTrimmedRight (i % 2 == 0 ? 0 : 8);
-        g.drawRect (col, 1);
-        const float f = juce::jlimit (0.0f, 1.0f, (vals[i] + 60.0f) / 60.0f);
-        g.fillRect (col.withTop (col.getBottom() - juce::roundToInt (f * (float) col.getHeight())));
-        if (vals[i] > -0.1f) { g.setColour (sf::paper); g.fillRect (col.withHeight (3)); g.setColour (sf::ink); }
-    }
-    g.setFont (sf::font (9.0f, true));
-    g.drawText ("IN", meterArea.getX(), meterArea.getBottom() + 2, colW * 2, 12, juce::Justification::centred);
-    g.drawText ("OUT", meterArea.getX() + colW * 2, meterArea.getBottom() + 2, colW * 2, 12, juce::Justification::centred);
+    const int faceW = (m.getWidth() - 10) / 2;
+    drawModulometer (g, m.removeFromLeft (faceW), "IN", inDb[0], inDb[1]);
+    m.removeFromLeft (10);
+    drawModulometer (g, m.removeFromLeft (faceW), "OUT", outDb[0], outDb[1]);
 
     if (fileMode) paintFileStrip (g);
+}
+
+static float modPos (float db)   // Nagra-like scale: 0 dB at 82 %, the bottom 20 dB squeezed
+{
+    db = juce::jlimit (-40.0f, 3.0f, db);
+    return db >= -20.0f ? 0.30f + 0.52f * (db + 20.0f) / 20.0f + (db > 0.0f ? 0.0f : 0.0f) : 0.30f * (db + 40.0f) / 20.0f;
+}
+
+void SuiteEditor::drawModulometer (juce::Graphics& g, juce::Rectangle<int> r, const char* label, float dbL, float dbR)
+{
+    const auto f = r.toFloat();
+    g.setColour (sf::paper); g.fillRect (f);
+    g.setColour (sf::ink); g.drawRect (f, 2.0f);
+    const float a0 = -0.72f, a1 = 0.72f;                       // radians either side of vertical
+    const juce::Point<float> piv (f.getCentreX(), f.getBottom() + f.getHeight() * 0.30f);
+    const float rad = f.getHeight() * 0.92f;
+    auto at = [&] (float p, float rr) { const float a = a0 + (a1 - a0) * p; return piv + juce::Point<float> (std::sin (a) * rr, -std::cos (a) * rr); };
+
+    // scale arc, thick above 0 dB
+    juce::Path arc; arc.addCentredArc (piv.x, piv.y, rad, rad, 0.0f, a0, a0 + (a1 - a0) * modPos (0.0f), true);
+    g.strokePath (arc, juce::PathStrokeType (1.2f));
+    juce::Path red; red.addCentredArc (piv.x, piv.y, rad, rad, 0.0f, a0 + (a1 - a0) * modPos (0.0f), a1, true);
+    g.strokePath (red, juce::PathStrokeType (4.0f));
+    g.setFont (sf::font (8.5f, true));
+    for (float db : { -40.0f, -30.0f, -20.0f, -15.0f, -10.0f, -6.0f, -3.0f, 0.0f, 3.0f })
+    {
+        const bool major = db == -40.0f || db == -20.0f || db == -10.0f || db == 0.0f || db == 3.0f;
+        const float p = modPos (db);
+        g.drawLine (juce::Line<float> (at (p, rad), at (p, rad + (major ? 6.0f : 3.5f))), major ? 1.5f : 1.0f);
+        if (major)
+        {
+            const auto t = at (p, rad + 12.0f);
+            g.drawText (db > 0 ? "+" + juce::String ((int) db) : juce::String ((int) db), juce::Rectangle<float> (24, 10).withCentre (t), juce::Justification::centred);
+        }
+    }
+    g.setFont (sf::font (9.0f, true));
+    g.drawText (label, f.reduced (5, 3).withTrimmedTop (f.getHeight() - 16), juce::Justification::bottomLeft);
+    g.setFont (sf::font (8.0f));
+    g.drawText ("dB", f.reduced (5, 3).withTrimmedTop (f.getHeight() - 16), juce::Justification::bottomRight);
+
+    // needles (clipped to the face)
+    juce::Graphics::ScopedSaveState ss (g);
+    g.reduceClipRegion (r.reduced (2));
+    for (int c = 1; c >= 0; --c)
+    {
+        const float p = modPos (c == 0 ? dbL : dbR);
+        const auto tip = at (p, rad + 4.0f);
+        g.drawLine (juce::Line<float> (piv, tip), c == 0 ? 2.0f : 1.0f);
+        if (c == 1) g.drawEllipse (juce::Rectangle<float> (5, 5).withCentre (at (p, rad - 6.0f)), 1.0f);
+    }
+    // peak lamp
+    if (juce::jmax (dbL, dbR) > -0.1f) g.fillRect (juce::Rectangle<float> (7, 7).withPosition (f.getRight() - 11.0f, f.getY() + 4.0f));
+    else g.drawRect (juce::Rectangle<float> (7, 7).withPosition (f.getRight() - 11.0f, f.getY() + 4.0f), 1.0f);
 }
 
 void SuiteEditor::paintFileStrip (juce::Graphics& g)
@@ -324,10 +368,43 @@ void SuiteEditor::timerCallback()
     {
         const float v = peak.exchange (0.0f);
         const float vdb = juce::Decibels::gainToDecibels (v, -120.0f);
-        db = vdb > db ? vdb : juce::jmax (vdb, db - 1.5f);   // ~45 dB/s fall
+        db = vdb > db ? db + 0.6f * (vdb - db) : juce::jmax (vdb, db - 0.8f);   // quick rise, ~24 dB/s fall, like a Nagra needle
     };
     for (int c = 0; c < 2; ++c) { decay (inDb[c], proc.inPeak[c]); decay (outDb[c], proc.outPeak[c]); }
     if (proc.currentOrder() != lastOrder) layoutChain();
     if (fileMode) playButton.setButtonText (proc.player.isPlaying() ? "STOP" : "LECTURE");
     repaint (0, 0, getWidth(), topH());
+}
+
+ScaledSuiteEditor::ScaledSuiteEditor (SuiteProcessor& p)
+    : AudioProcessorEditor (p), proc (p), content (p)
+{
+    addAndMakeVisible (content);
+    content.addComponentListener (this);
+    setResizable (true, true);
+    setResizeLimits (560, 400, 4000, 3000);
+
+    int w = proc.editorW, h = proc.editorH;
+    if (w <= 0 || h <= 0)   // first opening: the natural size, shrunk to fit the screen if needed
+    {
+        auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() != nullptr
+                      ? juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea : juce::Rectangle<int> (0, 0, 1440, 860);
+        const double s = juce::jmin (1.0, (area.getWidth() - 40) / (double) content.getWidth(), (area.getHeight() - 70) / (double) content.getHeight());
+        w = juce::roundToInt (content.getWidth() * s); h = juce::roundToInt (content.getHeight() * s);
+    }
+    setSize (w, h);
+}
+
+ScaledSuiteEditor::~ScaledSuiteEditor()
+{
+    content.removeComponentListener (this);
+}
+
+void ScaledSuiteEditor::resized()
+{
+    const int cw = juce::jmax (1, content.getWidth()), ch = juce::jmax (1, content.getHeight());
+    const float s = juce::jmin (getWidth() / (float) cw, getHeight() / (float) ch);
+    const float x = 0.5f * ((float) getWidth() - s * (float) cw), y = 0.5f * ((float) getHeight() - s * (float) ch);
+    content.setTransform (juce::AffineTransform::scale (s).translated (x, y));
+    proc.editorW = getWidth(); proc.editorH = getHeight();
 }
