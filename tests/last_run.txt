@@ -5,10 +5,10 @@ OK    latence annoncee 34801 = somme 34801 (DUNE 32768, DCOMP 1855, PAYS 178)
 OK    3 bypass = entree retardee de 34801 ech. (-172.2 dB)
 OK    8 reglages Delta Comp via la suite = plugin seul (-170.5 dB)
 OK    ces reglages changent bien le son (0.1 dB)
-OK    etat sauve et recharge : 278/278 parametres
+OK    etat sauve et recharge : 284/284 parametres
 OK    son identique apres rechargement (-325.1 dB)
 OK    ordre PAYSAGE > DELTA COMP > DUNE = plugins dans cet ordre (-341.9 dB)
-parametres exposes a l'hote : 278
+parametres exposes a l'hote : 284
 
 == 96.0 kHz
 OK    suite = trois plugins en serie (-345.5 dB)
@@ -16,10 +16,10 @@ OK    latence annoncee 66618 = somme 66618 (DUNE 65536, DCOMP 878, PAYS 204)
 OK    3 bypass = entree retardee de 66618 ech. (-177.8 dB)
 OK    8 reglages Delta Comp via la suite = plugin seul (-177.2 dB)
 OK    ces reglages changent bien le son (0.1 dB)
-OK    etat sauve et recharge : 278/278 parametres
+OK    etat sauve et recharge : 284/284 parametres
 OK    son identique apres rechargement (-327.8 dB)
 OK    ordre PAYSAGE > DELTA COMP > DUNE = plugins dans cet ordre (-345.5 dB)
-parametres exposes a l'hote : 278
+parametres exposes a l'hote : 284
 
 TOUT OK (0 echec)
 exit=0

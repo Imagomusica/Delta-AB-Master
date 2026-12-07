@@ -347,7 +347,9 @@ inline int hybridLatency (double fs, double fc) { return (int) std::lround (fs *
 inline DesignResult design (const Band* bands, int numBands, const Tilt& tilt, double fs, int quality, PhaseMode mode,
                             double weissHostFs = 0.0,   // > 0: add the WhiteNoise x2 decimation filter
                             double hybridFc = 300.0,    // Hybrid mode crossover (Hz)
-                            bool wnDecimation = true)   // false: bilinear bands at the host rate, no x2 chain ("Classique pur")
+                            bool wnDecimation = true,   // false: bilinear bands at the host rate, no x2 chain ("Classique pur")
+                            double preRing = 1.0)       // Linear only: 1 = pure linear phase, 0 = minimum phase, between: part of the
+                                                        // pre-ringing moved behind the peak (partial cepstrum folding, exact magnitude)
 {
     const int L = irLengthFor (fs, quality);
     const size_t N = (size_t) L * 4;
@@ -369,6 +371,11 @@ inline DesignResult design (const Band* bands, int numBands, const Tilt& tilt, d
                                  : weissHostFs > 0.0 ? (mode == PhaseMode::Linear ? L / 2 : mode == PhaseMode::Hybrid ? hybridLatency (fs, hybridFc) : 0)
                                             : anyMode (PhaseMode::Linear) ? L / 2
                                             : anyMode (PhaseMode::Hybrid) ? hybridLatency (fs, hybridFc) : 0;
+    // Pre-ringing blend (Normal character, something linear): the delay shrinks to preRing * L/2
+    preRing = std::clamp (preRing, 0.0, 1.0);
+    const bool partial = weissHostFs <= 0.0 && preRing < 0.999 && res.latencySamples == L / 2;
+    if (partial)
+        res.latencySamples = std::max ((int) std::lround (preRing * (double) (L / 2)), anyMode (PhaseMode::Hybrid) ? hybridLatency (fs, hybridFc) : 0);
     const int hybD = res.latencySamples;
     for (auto* v : { &res.ll, &res.lr, &res.rl, &res.rr }) v->assign ((size_t) L, 0.0f);
 
@@ -460,6 +467,22 @@ inline DesignResult design (const Band* bands, int numBands, const Tilt& tilt, d
         if (m == PhaseMode::Linear)
         {
             std::vector<cd> H (N);
+            if (partial)
+            {
+                // phase = (1 - preRing) x minimum phase: the cepstrum is folded only partly, no unwrapping needed
+                std::vector<cd> c (N);
+                for (size_t k = 0; k < N; ++k) c[k] = cd (lnMag[k], 0.0);
+                fft.transform (c, true);
+                for (auto& v : c) v /= (double) N;
+                std::vector<cd> folded (N, cd (0.0, 0.0));
+                const double a = 1.0 - preRing;
+                folded[0] = c[0].real();
+                for (size_t n = 1; n < half; ++n) { folded[n] = (1.0 + a) * c[n].real(); folded[N - n] = (1.0 - a) * c[n].real(); }
+                folded[half] = c[half].real();
+                fft.transform (folded, false);
+                for (size_t k = 0; k < N; ++k) H[k] = std::exp (folded[k]);
+                return H;
+            }
             for (size_t k = 0; k < N; ++k) H[k] = cd (std::exp (lnMag[k]), 0.0);
             return H;
         }
@@ -650,6 +673,13 @@ inline DesignResult design (const Band* bands, int numBands, const Tilt& tilt, d
     auto taper = [&] (size_t n)
     {
         const double pos = (double) n / (double) (L - 1);
+        if (partial)                                  // pre-ringing blend: never fade the main lobe (it sits at hybD)
+        {
+            const double edge = 0.2, leftEdge = std::min (edge, 0.5 * (double) hybD / (double) L);
+            if (leftEdge > 1e-6 && pos < leftEdge) { const double t = pos / leftEdge; return 0.5 - 0.5 * std::cos (kPi * t); }
+            if (pos > 1.0 - edge) { const double t = (1.0 - pos) / edge; return 0.5 - 0.5 * std::cos (kPi * t); }
+            return 1.0;
+        }
         if (! wnExact && hybD == L / 2)               // linear: centred IR, fade both ends (WhiteNoise IRs start at once: tail only)
         {
             const double edge = 0.2;

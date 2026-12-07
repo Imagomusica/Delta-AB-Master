@@ -89,6 +89,12 @@ juce::AudioProcessorValueTreeState::ParameterLayout MasteringEQAudioProcessor::c
                                                         AudioParameterFloatAttributes().withLabel ("Hz")));
     layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "src_steep", 1 }, "SRC steepness",
                                                         StringArray { "Doux", "Moyen", "Raide", "Tres raide" }, 2));
+    layout.add (std::make_unique<AudioParameterFloat>  (ParameterID { "eq_pre", 1 }, "EQ pre-ringing (linear phase blend)",
+                                                        NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f,
+                                                        AudioParameterFloatAttributes().withLabel ("%")));
+    layout.add (std::make_unique<AudioParameterBool>   (ParameterID { "pr_lim", 1 }, "Pre-ringing limiter On", false));
+    layout.add (std::make_unique<AudioParameterFloat>  (ParameterID { "pr_qmax", 1 }, "Pre-ringing max Q", logRange (0.5f, 64.0f), 4.0f));
+    layout.add (std::make_unique<AudioParameterChoice> (ParameterID { "pr_slope", 1 }, "Pre-ringing max slope", StringArray { "6 dB/oct", "12 dB/oct", "24 dB/oct", "48 dB/oct" }, 1));
     layout.add (std::make_unique<AudioParameterFloat>  (ParameterID { "src_pre", 1 }, "SRC pre-ringing",
                                                         NormalisableRange<float> (0.0f, 100.0f, 1.0f), 100.0f,
                                                         AudioParameterFloatAttributes().withLabel ("%")));
@@ -118,6 +124,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout MasteringEQAudioProcessor::c
     layout.add (std::make_unique<AudioParameterBool> (ParameterID { "curves_top", 1 }, "Curves above sand", true));
 
     layout.add (std::make_unique<AudioParameterBool>  (ParameterID { "tilt_on", 1 }, "Tilt On", false));
+    layout.add (std::make_unique<AudioParameterBool>  (ParameterID { "eq_on", 1 }, "EQ bands On", true));
+    layout.add (std::make_unique<AudioParameterBool>  (ParameterID { "os_on", 1 }, "Oversampling On", true));
     layout.add (std::make_unique<AudioParameterFloat> (ParameterID { "tilt_db", 1 }, "Tilt",
                                                        NormalisableRange<float> (-6.0f, 6.0f, 0.1f), 0.0f,
                                                        AudioParameterFloatAttributes().withLabel ("dB")));
@@ -161,6 +169,15 @@ juce::AudioProcessorValueTreeState::ParameterLayout MasteringEQAudioProcessor::c
 int MasteringEQAudioProcessor::slopeFromIndex (int idx)
 {
     return kSlopes[juce::jlimit (0, 7, idx)];
+}
+
+// Pre-ringing limiter: in linear-phase mode, caps the Q and the slope of the bands (shorter ringing)
+void MasteringEQAudioProcessor::applyPreRingLimit (eqd::Band& b) const
+{
+    if (readMode() != eqd::PhaseMode::Linear || apvts.getRawParameterValue ("pr_lim")->load() < 0.5f) return;
+    b.q = std::min (b.q, (double) apvts.getRawParameterValue ("pr_qmax")->load());
+    static const int caps[4] { 6, 12, 24, 48 };
+    b.slopeDbOct = std::min (b.slopeDbOct, caps[juce::jlimit (0, 3, (int) std::lround (apvts.getRawParameterValue ("pr_slope")->load()))]);
 }
 
 eqd::Band MasteringEQAudioProcessor::readBand (int i) const
@@ -240,7 +257,7 @@ void MasteringEQAudioProcessor::parameterChanged (const juce::String& id, float)
         if (id == "comp_lo" || id == "comp_hi" || id == "comp_slo" || id == "comp_shi" || id == "comp_min") designThread.trigger (2);
         return;                                                                       // dynamics are read per block
     }
-    designThread.trigger (id == "quality" || id == "proc_os" || id == "src_cut" || id == "src_steep" || id == "src_pre" ? 7 : 5);
+    designThread.trigger (id == "quality" || id == "eq_pre" || id == "pr_lim" || id == "pr_qmax" || id == "pr_slope" || id == "proc_os" || id == "os_on" || id == "src_cut" || id == "src_steep" || id == "src_pre" ? 7 : 5);
 }
 
 void MasteringEQAudioProcessor::updateLatency()
@@ -258,7 +275,8 @@ void MasteringEQAudioProcessor::designLine (double fs, double fsw, int quality)
     const auto t = readLine();
     if (! t.on) { latencyLine = 0; updateLatency(); return; }
     eqd::Band none[eqd::kMaxBands];                         // all bands off: only the tilt shapes the response
-    const auto r = eqd::design (none, eqd::kMaxBands, t, fsw, quality, readMode(), 0.0, apvts.getRawParameterValue ("hyb_freq")->load());
+    const auto r = eqd::design (none, eqd::kMaxBands, t, fsw, quality, readMode(), 0.0, apvts.getRawParameterValue ("hyb_freq")->load(),
+                                true, apvts.getRawParameterValue ("eq_pre")->load() / 100.0);
     auto load = [&] (HotConv& c, const std::vector<double>& v) { c.loadImpulseResponse (v); };
     load (convTL, r.lld);
     load (convTR, r.rrd);
@@ -273,7 +291,8 @@ void MasteringEQAudioProcessor::runDesign (int mask)
     if (fs <= 0.0) return;
 
     const bool classic = eqCharacter() == 4;                 // Classique pur: plain biquads at the host rate, no oversampling
-    const int K = whiteNoise() || classic ? 1 : 1 << juce::jlimit (0, 3, (int) std::lround (apvts.getRawParameterValue ("proc_os")->load()));   // WhiteNoise brings its own x2
+    const bool osOn = apvts.getRawParameterValue ("os_on")->load() > 0.5f;
+    const int K = whiteNoise() || classic || ! osOn ? 1 : 1 << juce::jlimit (0, 3, (int) std::lround (apvts.getRawParameterValue ("proc_os")->load()));   // WhiteNoise brings its own x2
     const double fsw = fs * (double) K;                       // rate at which the filters are designed and run
     int quality = (int) std::lround (apvts.getRawParameterValue ("quality")->load());
     while (quality > 0 && eqd::irLengthFor (fsw, quality) > (1 << 21)) --quality;   // keep the FFT size bounded at high rates
@@ -288,15 +307,18 @@ void MasteringEQAudioProcessor::runDesign (int mask)
         cb[0].on = cb[0].freq > 20.5;
         cb[1].type = eqd::BandType::LowPass;  cb[1].freq = get ("comp_hi"); cb[1].slopeDbOct = cs[juce::jlimit (0, 3, (int) std::lround (get ("comp_shi")))];
         cb[1].on = cb[1].freq < 19999.0;
-        const auto cr = eqd::design (cb, 2, eqd::Tilt{}, fsw, quality, get ("comp_min") > 0.5f ? eqd::PhaseMode::Minimal : eqd::PhaseMode::Linear);
+        const auto cr = eqd::design (cb, 2, eqd::Tilt{}, fsw, quality, get ("comp_min") > 0.5f ? eqd::PhaseMode::Minimal : eqd::PhaseMode::Linear,
+                                      0.0, 300.0, true, get ("eq_pre") / 100.0);
         for (auto* c : { &convCL, &convCR }) c->loadImpulseResponse (cr.lld);
         latencyComp = cr.latencySamples;
         if (! (mask & 1)) { updateLatency(); return; }
     }
     eqd::Band bands[eqd::kMaxBands];
-    for (int i = 0; i < eqd::kMaxBands; ++i) bands[i] = readBand (i);
+    const bool eqOn = apvts.getRawParameterValue ("eq_on")->load() > 0.5f;
+    for (int i = 0; i < eqd::kMaxBands; ++i) { bands[i] = readBand (i); applyPreRingLimit (bands[i]); if (! eqOn) bands[i].on = false; }
     const auto res = eqd::design (bands, eqd::kMaxBands, readTilt(), fsw, quality, readMode(),
-                                  whiteNoise() || classic ? fs : 0.0, apvts.getRawParameterValue ("hyb_freq")->load(), ! classic);
+                                  whiteNoise() || classic ? fs : 0.0, apvts.getRawParameterValue ("hyb_freq")->load(), ! classic,
+                                  apvts.getRawParameterValue ("eq_pre")->load() / 100.0);
 
     auto load = [&] (HotConv& c, const std::vector<double>& v) { c.loadImpulseResponse (v); };
 

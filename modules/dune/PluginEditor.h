@@ -1,4 +1,5 @@
 #pragma once
+#include <functional>
 #include "PluginProcessor.h"
 #include <memory>
 #include <vector>
@@ -64,11 +65,16 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     void refresh();
+    bool isCollapsed() const { return collapsed; }
+    std::function<void()> onFold;
 
 private:
+    void setCollapsed (bool);
+    bool collapsed = false;
+    juce::TextButton foldBtn;
     MasteringEQAudioProcessor& proc;
     const Palette& pal;
-    NagraSwitch onBtn, postBtn, minBtn, linBtn;
+    NagraSwitch onBtn, postBtn, minBtn, linBtn, msBtn;
     PresetGlyph pLow, pMid, pHigh;
     juce::ComboBox msBox, sloBox, shiBox;
     juce::Slider knob[8];
@@ -89,6 +95,8 @@ public:
 private:
     MasteringEQAudioProcessor& proc;
     const Palette& pal;
+    NagraSwitch osSw;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> osSwAtt;
     juce::ComboBox osBox, steepBox;
     juce::Slider cutKnob, preKnob;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> osAtt, steepAtt;
@@ -150,12 +158,34 @@ private:
     bool bandOn = true;
     bool isPass = false, hasGain = true;
 
-    juce::TextButton numBtn, stBtn, mBtn, sBtn;
+    NagraSwitch numBtn;
+    juce::TextButton stBtn, mBtn, sBtn;
     juce::ComboBox typeBox, slopeBox, famBox, phaseBox;
     juce::Slider freqKnob, gainKnob, qKnob;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> onAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> typeAtt, slopeAtt, famAtt, phaseAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> freqAtt, gainAtt, qAtt;
+};
+
+// ---------------------------------------------------------------------------
+class PreRingPanel : public juce::Component
+{
+public:
+    PreRingPanel (MasteringEQAudioProcessor&, const Palette&);
+    void paint (juce::Graphics&) override;
+    void resized() override;
+    void refresh();
+
+private:
+    MasteringEQAudioProcessor& proc;
+    const Palette& pal;
+    juce::TextButton modeBtn[3];
+    NagraSwitch limSw;
+    juce::Slider blendKnob, qKnob;
+    juce::ComboBox slopeBox;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> blendAtt, qAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> slopeAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> limAtt;
 };
 
 // ---------------------------------------------------------------------------
@@ -178,10 +208,12 @@ private:
 
     juce::TextButton modeBtn[4];
     juce::ComboBox qualityBox, tuningBox, themeBox;
-    NagraSwitch curvesBtn, curvesTopBtn, tiltBtn, bypassBtn, lookBtn;
+    NagraSwitch curvesBtn, curvesTopBtn, tiltBtn, bypassBtn, lookBtn, eqBtn;
     juce::ComboBox osBox;
     NagraSwitch lineBtn;
     juce::Slider lineSlider, linePivot;
+    NagraSwitch prBtn;
+    PreRingPanel prPanel;
     CompPanel comp;
     SrcPanel src;
     juce::TextButton plusBtn { "+" }, minusBtn { "-" };
@@ -190,7 +222,7 @@ private:
     std::vector<std::unique_ptr<BandStrip>> strips;
 
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> qualityAtt, tuningAtt, themeAtt;
-    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> tiltAtt, bypassAtt, curvesAtt, curvesTopAtt, lookAtt;
+    std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> tiltAtt, bypassAtt, curvesAtt, curvesTopAtt, lookAtt, eqAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ComboBoxAttachment> osAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment> lineAtt;
     std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment> lineSAtt, linePAtt;

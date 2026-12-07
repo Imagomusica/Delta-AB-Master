@@ -78,3 +78,12 @@ if(SINEFORMA_TESTS)
     target_compile_definitions(vst3_check PRIVATE JUCE_PLUGINHOST_VST3=1 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0 JUCE_MODAL_LOOPS_PERMITTED=1)
     target_link_libraries(vst3_check PRIVATE juce::juce_audio_processors juce::juce_audio_utils PUBLIC juce::juce_recommended_config_flags)
 endif()
+
+if(SINEFORMA_TESTS)
+    juce_add_console_app(dune_port_tests PRODUCT_NAME "dune_port_tests")
+    target_sources(dune_port_tests PRIVATE tests/dune_port_tests.cpp modules/dune/PluginProcessor.cpp modules/dune/PluginEditor.cpp)
+    target_include_directories(dune_port_tests PRIVATE shared)
+    target_compile_definitions(dune_port_tests PRIVATE SINEFORMA_SUITE=1 DUNE_CLASSIQUE=0 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
+        JucePlugin_Name="Dune" JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=1)
+    target_link_libraries(dune_port_tests PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)
+endif()
