@@ -43,7 +43,7 @@ SuiteEditor::SuiteEditor (SuiteProcessor& p)
     }
 
     setSize (1240, 790 + topH());
-    showModule (SuiteProcessor::Dune);
+    showModule (proc.editorTab);
     startTimerHz (30);
 }
 
@@ -60,6 +60,7 @@ void SuiteEditor::showModule (int m)
     if (modEditor != nullptr) { modEditor->removeComponentListener (this); removeChildComponent (modEditor.get()); }
     modEditor.reset();
     shown = m;
+    proc.editorTab = m;
     modEditor.reset (proc.module (m).createEditorIfNeeded());
     if (modEditor != nullptr)
     {

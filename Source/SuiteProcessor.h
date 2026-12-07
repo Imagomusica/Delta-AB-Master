@@ -53,7 +53,7 @@ public:
 
     // standalone app: a dropped file replaces the input (see FileDeck.h)
     FilePlayer player;
-    int editorW = 0, editorH = 0;   // last window size (kept while the plugin lives)
+    int editorW = 0, editorH = 0, editorTab = 0;   // last window size (kept while the plugin lives)
 
     // offline export of a sound file through a suite that is already prepared (setNonRealtime (true), prepareToPlay at
     // the file's rate): output aligned on the input (latency removed), same length, 24 bits (TPDF dither) or 32 bits float

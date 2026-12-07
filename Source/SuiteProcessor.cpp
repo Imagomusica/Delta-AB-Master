@@ -224,6 +224,7 @@ void SuiteProcessor::getStateInformation (juce::MemoryBlock& dest)
     juce::XmlElement xml ("SineFormaMastering");
     xml.setAttribute ("version", 1);
     xml.setAttribute ("order", order->getIndex());
+    xml.setAttribute ("tab", editorTab);
     if (editorW > 0) { xml.setAttribute ("editorW", editorW); xml.setAttribute ("editorH", editorH); }
     for (int m = 0; m < kNumModules; ++m)
     {
@@ -242,6 +243,7 @@ void SuiteProcessor::setStateInformation (const void* data, int size)
     auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName ("SineFormaMastering")) return;
     *order = juce::jlimit (0, 5, xml->getIntAttribute ("order", 0));
+    editorTab = juce::jlimit (0, 2, xml->getIntAttribute ("tab", editorTab));
     editorW = xml->getIntAttribute ("editorW", editorW); editorH = xml->getIntAttribute ("editorH", editorH);
     for (auto* e : xml->getChildWithTagNameIterator ("Module"))
         for (int m = 0; m < kNumModules; ++m)

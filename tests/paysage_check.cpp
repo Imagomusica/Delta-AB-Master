@@ -45,9 +45,11 @@ int main (int argc, char** argv)
         juce::MemoryBlock mb;
         for (auto* v : xml->getChildIterator()) if (v->getStringAttribute ("name") == "filterState") mb.fromBase64Encoding (v->getStringAttribute ("val"));
         SuiteProcessor s; s.setStateInformation (mb.getData(), (int) mb.getSize());
-        if (argc > 2 && juce::String (argv[2]) == "paysage-on")   // switch Paysage on in that file
+        if (argc > 2 && juce::String (argv[2]) == "paysage-seul")   // Paysage alone, its tab shown
         {
+            s.bypassParam (0).setValueNotifyingHost (1.0f); s.bypassParam (1).setValueNotifyingHost (1.0f);
             s.bypassParam (2).setValueNotifyingHost (0.0f);
+            s.editorTab = 2;
             juce::MemoryBlock out; s.getStateInformation (out);
             for (auto* v : xml->getChildIterator()) if (v->getStringAttribute ("name") == "filterState") v->setAttribute ("val", out.toBase64Encoding());
             xml->writeTo (juce::File (argv[1]));
