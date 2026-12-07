@@ -24,6 +24,7 @@ Les en-têtes communs à Dune et Paysage (identiques) sont dans `shared/`.
 - bypass par module, qui garde la latence du module (fondu de 20 ms) ;
 - latence totale = somme des trois, annoncée à l'hôte ;
 - les 280 paramètres des modules exposés à l'hôte (préfixes `du_`, `dc_`, `pa_`), automation et gestes compris ;
+- app autonome : glisser un fichier audio sur la fenêtre (ou OUVRIR), LECTURE à travers la suite, EXPORTER = rendu hors temps réel sur une copie des réglages, latence retirée, même longueur, WAV 32 bits float ou 24 bits (dither TPDF) ;
 - barre SineForma : chaîne, leviers de bypass, ordre, latence, crêtes entrée/sortie.
 
 ## Construire
