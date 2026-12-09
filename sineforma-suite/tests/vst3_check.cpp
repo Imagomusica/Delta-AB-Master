@@ -52,6 +52,10 @@ int main (int argc, char** argv)
     check (ed != nullptr && ed->getWidth() > 900, "editeur ouvert " + (ed ? juce::String (ed->getWidth()) + "x" + juce::String (ed->getHeight()) : juce::String()));
     ed.reset();
     p->releaseResources();
+    step ("destruction de l instance");
+    p.reset();
+    step ("message loop apres destruction");
+    juce::MessageManager::getInstance()->runDispatchLoopUntil (500);
     std::printf ("%s\n", fails == 0 ? "VST3 OK" : "ECHECS");
     return fails;
 }
