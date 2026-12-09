@@ -687,7 +687,8 @@ struct Params
     // T transient shaper (Bittersweet spirit): -1 rounds the attacks off, +1 accentuates them
     double transient = 0.0; double trDurMs = 30.0; int trTarget = 0;   // 0 stereo, 1 mid, 2 side
     // A upward low level
-    bool upOn = true;  bool upSpectral = false;  double upThr = -14, upRatio = 1.5, upRange = 4, upAtt = 50, upRel = 600;
+    bool upOn = true;  bool upSpectral = false;  bool upAbs = false;   // upAbs: threshold = upThr as a level, not target + upThr
+     double upThr = -14, upRatio = 1.5, upRange = 4, upAtt = 50, upRel = 600;
     // B downward low level (gentle, capped by range)
     bool llOn = false; double llThr = -24, llRatio = 1.5, llRange = 3, llAtt = 30, llRel = 400;
     // C downward, double threshold
@@ -1468,10 +1469,11 @@ public:
         if (over >= k * 0.5) return over;
         const double t = over + k * 0.5; return t * t / (2 * k);
     }
+    double upThrAbs() const { return p.upAbs ? p.upThr : p.target + p.upThr; }
     double curveA (double L) const
     {
         if (p.upSpectral || ! p.upOn || p.upRange <= 0 || p.upRatio <= 1) return 0;
-        double up = (1.0 - 1.0 / p.upRatio) * shape (p.target + p.upThr - L);
+        double up = (1.0 - 1.0 / p.upRatio) * shape (upThrAbs() - L);
         up = p.upRange * std::tanh (up / p.upRange);
         return up * std::clamp ((L - kSilenceLufs) / 10.0, 0.0, 1.0);
     }
@@ -1480,7 +1482,7 @@ public:
     {
         if (! p.upOn || p.upRange <= 0 || p.upRatio <= 1) return 0;
         const double off = 10.0 * std::log10 ((double) SpectralUp::kBands);
-        double up = (1.0 - 1.0 / p.upRatio) * shape (p.target + p.upThr - off - Lb);
+        double up = (1.0 - 1.0 / p.upRatio) * shape (upThrAbs() - off - Lb);
         up = p.upRange * std::tanh (up / p.upRange);
         return up * std::clamp ((Lb - (kSilenceLufs - off)) / 10.0, 0.0, 1.0);
     }

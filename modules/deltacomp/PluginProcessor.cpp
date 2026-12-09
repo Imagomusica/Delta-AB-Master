@@ -54,6 +54,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout DeltaCompProcessor::createLa
     // A upward low level
     bo ("upOn",    "Upward actif",     false);   // neutral default (was true)
     ch ("upMode",  "Upward mode",      { "SPECTRAL", "LARGE" }, 1);   // broadband by default (purist)
+    ch ("upRef",   "Upward seuil en",  { "CIBLE", "ABSOLU" }, 1);    // ABSOLU: the threshold is a level (LUFS, fast K-weighted RMS), only what is below is lifted
     fl ("upThr",   "Upward seuil",     -74.f,   0.f, -22.f, 0.1f, 0,     "LU", 1);
     fl ("upRatio", "Upward ratio",       1.f,   4.f,  2.0f, 0.01f, 1.8f, ":1", 2);
     fl ("upRange", "Upward plage",       0.f,  18.f,   6.f, 0.1f, 0,     "dB", 1);
@@ -158,7 +159,7 @@ dcomp::Params DeltaCompProcessor::currentParams() const
     p.target = pv ("target"); p.autoGain = pb ("autoGain"); p.windowMs = pv ("window"); p.link = pv ("link") * 0.01;
     p.knee = pv ("knee"); p.density = pv ("density") * 0.01; p.mix = pv ("mix") * 0.01; p.outGainDb = pv ("out");
     p.trOn = pb ("trOn"); p.trTarget = pi ("trTarget"); p.transient = pv ("transient") * 0.01; p.trDurMs = pv ("trDur");
-    p.upOn = pb ("upOn"); p.upSpectral = pi ("upMode") == 0; p.upThr = pv ("upThr"); p.upRatio = pv ("upRatio"); p.upRange = pv ("upRange"); p.upAtt = pv ("upAtt"); p.upRel = pv ("upRel");
+    p.upOn = pb ("upOn"); p.upSpectral = pi ("upMode") == 0; p.upThr = pv ("upThr"); p.upRatio = pv ("upRatio"); p.upRange = pv ("upRange"); p.upAtt = pv ("upAtt"); p.upRel = pv ("upRel"); p.upAbs = pi ("upRef") == 1;
     p.llOn = pb ("llOn"); p.llThr = pv ("llThr"); p.llRatio = pv ("llRatio"); p.llRange = pv ("llRange"); p.llAtt = pv ("llAtt"); p.llRel = pv ("llRel");
     p.dnOn = pb ("dnOn"); p.opto = pi ("opto") == 1; p.variMu = pi ("opto") == 2;
     p.thr1 = pv ("thr1"); p.ratio1 = pv ("ratio1"); p.att1 = pv ("att1"); p.rel1 = pv ("rel1");
@@ -403,7 +404,10 @@ void DeltaCompProcessor::setStateInformation (const void* data, int size)
     if (xml == nullptr || ! xml->hasTagName (apvts.state.getType())) return;
     std::unique_ptr<juce::XmlElement> ins;
     if (auto* e = xml->getChildByName ("INSERT")) { ins = std::make_unique<juce::XmlElement> (*e); xml->removeChildElement (e, true); }
+    bool hasUpRef = false;   // sessions from before the absolute threshold: keep their relative (CIBLE) one
+    for (auto* e : xml->getChildIterator()) if (e->getStringAttribute ("id") == "upRef") hasUpRef = true;
     apvts.replaceState (juce::ValueTree::fromXml (*xml));
+    if (! hasUpRef) if (auto* r = apvts.getParameter ("upRef")) r->setValueNotifyingHost (r->convertTo0to1 (0.0f));
     auto restore = [this, ins = std::shared_ptr<juce::XmlElement> (std::move (ins))]
     {
         if (ins == nullptr) { clearInsert(); return; }

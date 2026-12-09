@@ -3,6 +3,7 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 #include "../Source/SuiteProcessor.h"
 #include "../modules/paysage/PluginProcessor.h"
+#include "../modules/deltacomp/PluginProcessor.h"
 #include <cstdio>
 #include <random>
 #include <thread>
@@ -39,6 +40,31 @@ static void setP (juce::AudioProcessor& p, const juce::String& id, float v)
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    if (argc > 1 && juce::String (argv[1]) == "--upward")   // does Delta Comp upward lift, and when?
+    {
+        const double fs = 48000; const int block = 512;
+        auto base = sig ((int) fs * 12);
+        for (float lvl : { -14.0f, -24.0f, -34.0f, -44.0f })
+            for (float thr : getenv ("ABS") ? std::vector<float> { -50.0f, -40.0f, -30.0f } : std::vector<float> { -22.0f, -10.0f, -2.0f })
+            {
+                double rmsOn = 0, rmsOff = 0;
+                for (int on = 0; on < 2; ++on)
+                {
+                    DeltaCompProcessor dc; dc.setPlayConfigDetails (2, 2, fs, block); dc.setNonRealtime (true);
+                    setP (dc, "upOn", (float) on); setP (dc, "upThr", thr); if (getenv ("ABS")) setP (dc, "upRef", 1.0f); else setP (dc, "upRef", 0.0f); setP (dc, "upRange", 6.0f); setP (dc, "upRatio", 2.0f);
+                    dc.prepareToPlay (fs, block); pump (200);
+                    auto b = base;
+                    const float g = juce::Decibels::decibelsToGain (lvl + 14.0f - 3.0f);   // base is about -11 dBFS RMS
+                    b.applyGain (g);
+                    runRT (dc, b, block);
+                    double e = 0; int n = 0;
+                    for (int c = 0; c < 2; ++c) for (int i = (int) fs * 6; i < b.getNumSamples(); ++i) { e += b.getSample (c, i) * b.getSample (c, i); ++n; }
+                    (on ? rmsOn : rmsOff) = 10 * std::log10 (e / n + 1e-30);
+                }
+                std::printf ("niveau ~%5.0f dB  seuil %5.0f LU : upward ajoute %+.2f dB\n", lvl, thr, rmsOn - rmsOff);
+            }
+        return 0;
+    }
     if (argc > 2 && juce::String (argv[1]) == "--url")   // link playback as in the app
     {
         FilePlayer pl; pl.prepare (48000.0, 512);

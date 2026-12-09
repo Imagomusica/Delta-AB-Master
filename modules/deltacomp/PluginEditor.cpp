@@ -610,7 +610,7 @@ float Sand::planeDb (int k) const
 {
     const auto& e = proc.engine; const auto& p = e.params();
     const double off = 10.0 * std::log10 ((double) kB);
-    const double v = k == 0 ? p.target + p.upThr : k == 1 ? p.target + p.llThr : k == 2 ? e.thr1Abs() : e.thr2Abs();
+    const double v = k == 0 ? (p.upAbs ? p.upThr : p.target + p.upThr) : k == 1 ? p.target + p.llThr : k == 2 ? e.thr1Abs() : e.thr2Abs();
     return (float) (v - off);
 }
 
@@ -1395,7 +1395,7 @@ DeltaCompEditor::DeltaCompEditor (DeltaCompProcessor& p) : AudioProcessorEditor 
     auto& e = p.engine;
 
     add (row1, new ui::Section (s, "UPWARD", "upOn", 2, { { K::knob, "upThr", "SEUIL" }, { K::knob, "upRatio", "RATIO" }, { K::knob, "upRange", "PLAGE" },
-                                                                  { K::knob, "upAtt", "ATTAQUE" }, { K::knob, "upRel", "RELEASE" }, { K::choice, "upMode", "MODE" } }),
+                                                                  { K::knob, "upAtt", "ATTAQUE" }, { K::knob, "upRel", "RELEASE" }, { K::choice, "upMode", "MODE" }, { K::choice, "upRef", "SEUIL EN" } }),
          [&e, db] { return db (e.meterA.load()); });
     row1.getLast()->gain = [&e] { return e.meterA.load(); }; row1.getLast()->expand = true; row1.getLast()->range = 12;
     add (row1, new ui::Section (s, "DOWNWARD", "llOn", 2, { { K::knob, "llThr", "SEUIL" }, { K::knob, "llRatio", "RATIO" }, { K::knob, "llRange", "PLAGE" },
