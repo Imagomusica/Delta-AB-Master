@@ -3,7 +3,11 @@
 // Same idea as juce::dsp::ConvolutionEngine (each call outputs at once: FFT of the partly filled block, times the
 // first partition, plus the contribution of the past blocks computed once per block), but every operation and the
 // impulse response itself are in double precision. Float32 is only the audio in/out.
-#include <Accelerate/Accelerate.h>
+#if defined(__APPLE__)
+ #include <Accelerate/Accelerate.h>
+#else
+ #include "VdspShim.h"   // Windows / Linux: same calls, portable double-precision FFT
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cmath>

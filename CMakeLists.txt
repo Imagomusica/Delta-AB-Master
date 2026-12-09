@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "")
+# Windows: static MSVC runtime, so the VST3 loads in Pyramix without the VC++ redistributable
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>" CACHE STRING "")
 project(SineFormaMastering VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
@@ -54,6 +56,10 @@ target_compile_definitions(SineFormaMastering PUBLIC
     JUCE_DISPLAY_SPLASH_SCREEN=0
     JUCE_PLUGINHOST_VST3=1 $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>)
 
+if(MSVC)
+    target_compile_options(SineFormaMastering PRIVATE /bigobj /fp:precise)
+endif()
+
 target_link_libraries(SineFormaMastering
     PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp
     PUBLIC juce::juce_recommended_config_flags juce::juce_recommended_lto_flags juce::juce_recommended_warning_flags)
@@ -87,4 +93,12 @@ if(SINEFORMA_TESTS)
     target_compile_definitions(dune_port_tests PRIVATE SINEFORMA_SUITE=1 DUNE_CLASSIQUE=0 JUCE_WEB_BROWSER=0 JUCE_USE_CURL=0
         JucePlugin_Name="Dune" JUCE_STANDALONE_APPLICATION=1 JUCE_MODAL_LOOPS_PERMITTED=1 JUCE_PLUGINHOST_VST3=1)
     target_link_libraries(dune_port_tests PRIVATE juce::juce_audio_utils juce::juce_audio_processors juce::juce_dsp PUBLIC juce::juce_recommended_config_flags)
+endif()
+
+# Windows: the tests keep big buffers on the stack, and the editors' sources are large
+if(MSVC AND SINEFORMA_TESTS)
+    foreach(t suite_tests suite_snap paysage_check search_snap vst3_check dune_port_tests)
+        target_compile_options(${t} PRIVATE /bigobj)
+        target_link_options(${t} PRIVATE /STACK:16777216)
+    endforeach()
 endif()

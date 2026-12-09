@@ -816,7 +816,8 @@ void Sand::paint (Graphics& g)
         g.drawText (u8 ("PLAGE DYNAMIQUE PAR BANDE, 30 s (dB, entrée > sortie)"), Rectangle<float> (r.getX(), r.getY() - 13.0f, r.getWidth(), 11), Justification::centredLeft);
     }
     g.setColour (kFg); g.setFont (mono (12.0f, true));
-    g.drawText ("DELTA COMP", 12, 5, 200, 16, Justification::centredLeft);
+    g.drawText ("MEGALITH", 12, 5, 200, 16, Justification::centredLeft);
+    g.setFont (mono (8.5f, false)); g.setColour (kFg.withAlpha (0.6f)); g.drawText ("par SineForma Mastering", 110, 5, 220, 16, Justification::centredLeft);
 
     // bottom band: the phase scope under the sand, the five gain lanes beside it
     {
@@ -1206,7 +1207,7 @@ Array<File> installedPlugins()
     for (auto& d : dirs)
         if (d.isDirectory())
             for (auto& f : d.findChildFiles (File::findFilesAndDirectories, true, "*.vst3;*.component"))
-                if (! f.getFileNameWithoutExtension().containsIgnoreCase ("Delta Comp") && ! f.getParentDirectory().hasFileExtension ("vst3"))
+                if (! f.getFileNameWithoutExtension().containsIgnoreCase ("Delta Comp") && ! f.getFileNameWithoutExtension().containsIgnoreCase ("Megalith") && ! f.getParentDirectory().hasFileExtension ("vst3"))
                     out.addIfNotAlreadyThere (f);
     struct ByName { static int compareElements (const File& a, const File& b) { return a.getFileName().compareIgnoreCase (b.getFileName()); } } cmp;
     out.sort (cmp);

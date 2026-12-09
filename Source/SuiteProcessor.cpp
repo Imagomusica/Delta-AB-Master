@@ -9,8 +9,8 @@ namespace
 {
     const char* kIds[]    = { "dune", "deltacomp", "paysage" };
     const char* kPrefix[] = { "du_", "dc_", "pa_" };
-    const char* kNames[]  = { "DUNE", "DELTA COMP", "PAYSAGE" };
-    const char* kShort[]  = { "DUNE ", "DCOMP ", "PAYS " };
+    const char* kNames[]  = { "DUNE", "MEGALITH", "PAYSAGE" };   // MEGALITH = ex Delta Comp (ids and dc_ prefixes kept: old sessions load)
+    const char* kShort[]  = { "DUNE ", "MEGA ", "PAYS " };
     constexpr double kRingSeconds = 8.0;   // longest module latency the bypass can follow (Dune 5.6 s IR: 2.8 s)
 }
 
@@ -38,6 +38,7 @@ SuiteProcessor::SuiteProcessor()
     : AudioProcessor (BusesProperties().withInput  ("Input",  juce::AudioChannelSet::stereo(), true)
                                        .withOutput ("Output", juce::AudioChannelSet::stereo(), true))
 {
+    const ScopedFpMask fpMask;
     mods[Dune]      = std::make_unique<MasteringEQAudioProcessor>();
     mods[DeltaComp] = std::make_unique<DeltaCompProcessor>();
     mods[Paysage]   = std::make_unique<PaysageProcessor>();
@@ -133,6 +134,7 @@ void SuiteProcessor::allocateDelays()
 
 void SuiteProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    const ScopedFpMask fpMask;
     fs = sampleRate;
     maxBlock = juce::jmax (1, samplesPerBlock);
     for (auto& m : mods)
@@ -168,6 +170,7 @@ double SuiteProcessor::getTailLengthSeconds() const
 
 void SuiteProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer&)
 {
+    const ScopedFpMask fpMask;
     juce::ScopedNoDenormals noDenormals;
     const int n = buffer.getNumSamples();
     if (n <= 0 || buffer.getNumChannels() < 2) return;
@@ -319,6 +322,7 @@ juce::AudioProcessorEditor* SuiteProcessor::createEditor() { return new ScaledSu
 
 void SuiteProcessor::getStateInformation (juce::MemoryBlock& dest)
 {
+    const ScopedFpMask fpMask;
     juce::XmlElement xml ("SineFormaMastering");
     xml.setAttribute ("version", 1);
     xml.setAttribute ("order", order->getIndex());
@@ -338,6 +342,7 @@ void SuiteProcessor::getStateInformation (juce::MemoryBlock& dest)
 
 void SuiteProcessor::setStateInformation (const void* data, int size)
 {
+    const ScopedFpMask fpMask;
     auto xml = getXmlFromBinary (data, size);
     if (xml == nullptr || ! xml->hasTagName ("SineFormaMastering")) return;
     *order = juce::jlimit (0, 5, xml->getIntAttribute ("order", 0));

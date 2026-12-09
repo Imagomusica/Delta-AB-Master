@@ -682,42 +682,52 @@ struct SlidingMax
     }
 };
 
-// AMBIENCE RECOVERY (K-STEREO, dec. 2026). Ambience is what the two channels do NOT share: per frequency bin, the
+// AMBIENCE RECOVERY (K-STEREO, dec. 2026, v2). Ambience is what the two channels do NOT share: per frequency bin, the
 // inter-channel coherence of the smoothed cross-spectrum (Avendano & Jot, "Ambience extraction and synthesis from
-// stereo signals", 2002) tells direct sound (coherent, c ~ 1) from room and reverb (diffuse, c low). The ambience
-// part of each channel (mask x X) is added back, scaled by one percentage: no threshold, no dynamics.
+// stereo signals", 2002) tells direct sound (coherent, c ~ 1) from room and reverb (diffuse, c low).
+// v2: the diffuse part goes back into the SIDE only (the centre, the direct sound, is never touched), weighted towards
+// the decays (a bin whose energy rises fast = an attack is left alone, so the room grows behind the notes and the
+// transients stay focused), and the result is power matched to the input over ~1 s (equal loudness, no peak jump).
 // STFT 2048 points (4096 above 64 kHz), hop 1/4, sqrt-Hann in and out: constant latency of one frame, also when off.
 struct AmbienceRecovery
 {
     using cd = std::complex<double>;
-    int N = 2048, H = 512, cnt = 0; double alpha = 0.8;
-    std::vector<double> win, inL, inR, accL, accR, outL, outR, dL, dR; int inPos = 0, outPos = 0, dPos = 0;
-    std::vector<cd> XL, XR, sLR; std::vector<double> sLL, sRR, mask, maskS;
+    int N = 2048, H = 512; double alpha = 0.8, aPow = 0.99;
+    std::vector<double> win, inL, inR, accS, outS, dL, dR; int inPos = 0, outPos = 0, dPos = 0;
+    std::vector<cd> XL, XR, sLR; std::vector<double> sLL, sRR, sSlow, mask, maskS;
+    double pIn = 0, pOut = 0, gain = 1;
     void prepare (double fs)
     {
         N = fs > 64000 ? (fs > 128000 ? 8192 : 4096) : 2048; H = N / 4;
         alpha = std::exp (-(double) H / (0.060 * fs));          // 60 ms smoothing of the spectra
+        aPow = std::exp (-1.0 / (1.0 * fs));                    // 1 s power matching
         win.resize ((size_t) N); for (int i = 0; i < N; ++i) win[(size_t) i] = std::sqrt (0.5 - 0.5 * std::cos (2.0 * kPi * i / N));
-        for (auto* v : { &inL, &inR, &accL, &accR, &dL, &dR }) v->assign ((size_t) N, 0.0);
-        for (auto* v : { &outL, &outR }) v->assign ((size_t) H, 0.0);
+        for (auto* v : { &inL, &inR, &accS, &dL, &dR }) v->assign ((size_t) N, 0.0);
+        outS.assign ((size_t) H, 0.0);
         XL.assign ((size_t) N, cd()); XR.assign ((size_t) N, cd()); sLR.assign ((size_t) N / 2 + 1, cd());
-        for (auto* v : { &sLL, &sRR, &mask, &maskS }) v->assign ((size_t) N / 2 + 1, 0.0);
+        for (auto* v : { &sLL, &sRR, &sSlow, &mask, &maskS }) v->assign ((size_t) N / 2 + 1, 0.0);
         reset();
     }
     void reset()
     {
-        for (auto* v : { &inL, &inR, &accL, &accR, &outL, &outR, &dL, &dR, &sLL, &sRR, &mask, &maskS }) std::fill (v->begin(), v->end(), 0.0);
-        std::fill (sLR.begin(), sLR.end(), cd()); inPos = outPos = dPos = cnt = 0;
+        for (auto* v : { &inL, &inR, &accS, &outS, &dL, &dR, &sLL, &sRR, &sSlow, &mask, &maskS }) std::fill (v->begin(), v->end(), 0.0);
+        std::fill (sLR.begin(), sLR.end(), cd()); inPos = outPos = dPos = 0; pIn = pOut = 0; gain = 1;
     }
     int latency() const { return N; }
-    // one stereo sample in place: output = input delayed by N + amount x ambience (amount 0: exact delay)
+    // one stereo sample in place: output = input delayed by N, plus amount x diffuse side, power matched (amount 0: exact delay)
     void process (double& l, double& r, double amount)
     {
         inL[(size_t) inPos] = l; inR[(size_t) inPos] = r; inPos = (inPos + 1) % N;
         const double dl = dL[(size_t) dPos], dr = dR[(size_t) dPos]; dL[(size_t) dPos] = l; dR[(size_t) dPos] = r; dPos = (dPos + 1) % N;
-        const double al = outL[(size_t) outPos], ar = outR[(size_t) outPos];
+        const double as = outS[(size_t) outPos];
         if (++outPos == H) { outPos = 0; frame(); }
-        l = dl + amount * al; r = dr + amount * ar;
+        if (amount <= 0 && std::abs (gain - 1.0) < 1e-12) { l = dl; r = dr; pIn = pOut = 0; gain = 1; return; }
+        const double add = amount * as, ol = dl + add, orr = dr - add;
+        pIn  = aPow * pIn  + (1 - aPow) * (dl * dl + dr * dr);
+        pOut = aPow * pOut + (1 - aPow) * (ol * ol + orr * orr);
+        const double gt = pOut > 1e-24 ? std::sqrt (pIn / pOut) : 1.0;
+        gain = std::clamp (gt, 0.25, 1.0);
+        l = ol * gain; r = orr * gain;
     }
 private:
     void frame()
@@ -728,11 +738,19 @@ private:
         for (int k = 0; k <= K; ++k)
         {
             const cd a = XL[(size_t) k], b = XR[(size_t) k];
+            const double now = std::norm (a) + std::norm (b);
             sLR[(size_t) k] = alpha * sLR[(size_t) k] + (1 - alpha) * a * std::conj (b);
             sLL[(size_t) k] = alpha * sLL[(size_t) k] + (1 - alpha) * std::norm (a);
             sRR[(size_t) k] = alpha * sRR[(size_t) k] + (1 - alpha) * std::norm (b);
             const double c = std::abs (sLR[(size_t) k]) / std::sqrt (sLL[(size_t) k] * sRR[(size_t) k] + 1e-30);
-            mask[(size_t) k] = std::clamp (1.0 - c, 0.0, 1.0);   // 0 for direct sound, towards 1 for diffuse sound
+            // decay weight: 1 while the bin holds or falls, down to 0.25 when it jumps (attack) above its 60 ms average
+            const double tail = std::clamp (std::sqrt ((sSlow[(size_t) k] + 1e-30) / (now + 1e-30)), 0.25, 1.0);
+            sSlow[(size_t) k] = alpha * sSlow[(size_t) k] + (1 - alpha) * now;
+            // mono guard: where the bin is already as wide as it is centred (L/R correlation -> 0), nothing more is added,
+            // so the output correlation stays at or above ~0 (mono fold-down safe on very wide recordings)
+            const double rho = 2.0 * sLR[(size_t) k].real() / (sLL[(size_t) k] + sRR[(size_t) k] + 1e-30);
+            const double guard = std::clamp (rho / 0.25, 0.0, 1.0);
+            mask[(size_t) k] = std::clamp (1.0 - c, 0.0, 1.0) * tail * guard;   // 0 for direct sound, towards 1 for diffuse decays
         }
         for (int k = 0; k <= K; ++k)   // smoothed over ~1/6 octave-ish neighbours (no isolated bins = no musical noise)
         {
@@ -740,17 +758,17 @@ private:
             for (int j = std::max (0, k - w); j <= std::min (K, k + w); ++j) { sum += mask[(size_t) j]; ++n; }
             maskS[(size_t) k] = sum / n;
         }
-        for (int k = 0; k <= K; ++k)
+        for (int k = 0; k <= K; ++k)   // diffuse side: 0.5 (L - R) x mask, into XL
         {
-            XL[(size_t) k] *= maskS[(size_t) k]; XR[(size_t) k] *= maskS[(size_t) k];
-            if (k > 0 && k < K) { XL[(size_t) (N - k)] = std::conj (XL[(size_t) k]); XR[(size_t) (N - k)] = std::conj (XR[(size_t) k]); }
+            XL[(size_t) k] = 0.5 * (XL[(size_t) k] - XR[(size_t) k]) * maskS[(size_t) k];
+            if (k > 0 && k < K) XL[(size_t) (N - k)] = std::conj (XL[(size_t) k]);
         }
-        fftInPlace (XL.data(), N, true); fftInPlace (XR.data(), N, true);
+        XL[0] = XL[0].real(); XL[(size_t) K] = XL[(size_t) K].real();
+        fftInPlace (XL.data(), N, true);
         // overlap-add (sqrt-Hann twice at hop N/4 sums to 2), the first H samples are complete
-        for (int i = 0; i < N; ++i) { accL[(size_t) i] += 0.5 * XL[(size_t) i].real() * win[(size_t) i]; accR[(size_t) i] += 0.5 * XR[(size_t) i].real() * win[(size_t) i]; }
-        for (int i = 0; i < H; ++i) { outL[(size_t) i] = accL[(size_t) i]; outR[(size_t) i] = accR[(size_t) i]; }
-        std::copy (accL.begin() + H, accL.end(), accL.begin()); std::fill (accL.end() - H, accL.end(), 0.0);
-        std::copy (accR.begin() + H, accR.end(), accR.begin()); std::fill (accR.end() - H, accR.end(), 0.0);
+        for (int i = 0; i < N; ++i) accS[(size_t) i] += 0.5 * XL[(size_t) i].real() * win[(size_t) i];
+        for (int i = 0; i < H; ++i) outS[(size_t) i] = accS[(size_t) i];
+        std::copy (accS.begin() + H, accS.end(), accS.begin()); std::fill (accS.end() - H, accS.end(), 0.0);
     }
 };
 
@@ -1061,7 +1079,10 @@ struct FirEq
         auto window = [&] (int n)   // n = tap - centre
         {
             const double r = (double) n / (half + 1);
-            if (mode == 0 || n < 0) return i0 (beta * std::sqrt (std::max (0.0, 1 - r * r))) / i0 (beta);
+            // linear phase: flat over 85 % of each half, raised-cosine fade at the ends (as Dune): the Kaiser over the
+            // whole length shaved the tails of narrow bass bells (60 Hz Q7: 0.13 dB at 1.4 s), now exact
+            if (mode == 0) { const double a = std::abs (r); return a < 0.85 ? 1.0 : 0.5 + 0.5 * std::cos (kPi * (a - 0.85) / 0.15); }
+            if (n < 0) return i0 (beta * std::sqrt (std::max (0.0, 1 - r * r))) / i0 (beta);
             return r < 0.85 ? 1.0 : 0.5 + 0.5 * std::cos (kPi * (r - 0.85) / 0.15);
         };
         auto oneChannel = [&] (int ch, std::vector<double>& h, std::vector<cd>& Hd)

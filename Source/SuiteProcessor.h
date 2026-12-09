@@ -5,8 +5,21 @@
 #include <vector>
 #include <functional>
 #include "FileDeck.h"
+#if JUCE_WINDOWS
+ #include <float.h>
+#endif
+// Some hosts (seen with Pyramix) run plugins with floating-point exceptions unmasked: mask them while the suite's
+// code runs, restore the host's setting after. No effect on macOS / Linux.
+struct ScopedFpMask
+{
+   #if JUCE_WINDOWS
+    unsigned int old = 0;
+    ScopedFpMask()  { _controlfp_s (&old, 0, 0); unsigned int t; _controlfp_s (&t, _MCW_EM, _MCW_EM); }
+    ~ScopedFpMask() { unsigned int t; _controlfp_s (&t, old, _MCW_EM); }
+   #endif
+};
 
-// SineForma Mastering: Dune -> Delta Comp -> Paysage in one plugin.
+// SineForma Mastering: Dune -> Megalith (ex Delta Comp) -> Paysage in one plugin.
 // Each module is its own, unmodified AudioProcessor, run in place one after the other. The suite adds:
 //  - the order of the chain (6 orders, changed at a block boundary under a short fade),
 //  - a bypass per module that keeps the module's latency (dry signal delayed by the module's own latency, crossfaded),

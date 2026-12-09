@@ -46,3 +46,21 @@ Produits : `build/SineFormaMastering_artefacts/Release/{VST3,AU,Standalone}`. Ri
 ## Installer
 
 `./install-mac.sh` : VST3 et AU dans ~/Library/Audio/Plug-Ins, app dans ~/Applications (une copie plus ancienne est gardée en .bak).
+
+## Windows (Pyramix) et Linux
+
+La suite se construit aussi hors Mac : `shared/VdspShim.h` remplace les quelques appels Accelerate (vDSP) de `DConv.h`
+par une FFT double précision portable (mêmes conventions, mêmes résultats aux arrondis près).
+Windows : runtime MSVC statique (pas besoin du redistribuable VC++), exceptions flottantes masquées pendant le code
+de la suite (Pyramix peut les démasquer).
+
+- CI GitHub (`.github/workflows/sineforma-suite.yml` du dépôt Delta-AB-Master) : VST3 + app Windows x64, tests, et
+  l'installeur `installer/SineForma-Mastering.iss` (Inno Setup 6) → `SineForma-Mastering-<version>-Windows-x64.exe`.
+- L'installeur met `SineForma Mastering.vst3` dans `C:\Program Files\Common Files\VST3` (le seul dossier que Pyramix
+  scanne) et l'app dans `C:\Program Files\SineForma Mastering`.
+
+## Megalith (ex Delta Comp)
+
+Le module compresseur s'appelle MEGALITH (source : `~/dc-src/megalith` sur le Mac). Identifiants internes inchangés
+(`deltacomp`, préfixe `dc_`) : les sessions et presets existants se rechargent. Le dossier de presets
+`Documents/SineForma/Presets/DELTA COMP` est renommé `MEGALITH` à la première ouverture du menu.

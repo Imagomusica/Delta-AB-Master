@@ -180,6 +180,7 @@ void SuiteEditor::resized()
 
 void SuiteEditor::paint (juce::Graphics& g)
 {
+    const ScopedFpMask fpMask;
     g.fillAll (sf::paper);
     auto bar = getLocalBounds().removeFromTop (kBarH);
     g.setColour (sf::ink);
@@ -556,6 +557,7 @@ ScaledSuiteEditor::ScaledSuiteEditor (SuiteProcessor& p)
     {
         auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() != nullptr
                       ? juce::Desktop::getInstance().getDisplays().getPrimaryDisplay()->userArea : juce::Rectangle<int> (0, 0, 1440, 860);
+        if (area.getWidth() < 800 || area.getHeight() < 500) area = juce::Rectangle<int> (0, 0, 1440, 860);   // no usable screen info (headless host)
         const double s = juce::jmin (1.0, (area.getWidth() - 40) / (double) content.getWidth(), (area.getHeight() - 70) / (double) content.getHeight());
         w = juce::roundToInt (content.getWidth() * s); h = juce::roundToInt (content.getHeight() * s);
     }
@@ -580,11 +582,15 @@ namespace
 {
     juce::File sfDir (const juce::String& sub)
     {
-        auto d = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("SineForma").getChildFile (sub);
+        auto root = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("SineForma");
+        auto d = root.getChildFile (sub);
+        // Delta Comp is now MEGALITH: its presets folder moves with it (once)
+        if (sub == "Presets/MEGALITH" && ! d.exists() && root.getChildFile ("Presets/DELTA COMP").isDirectory())
+            root.getChildFile ("Presets/DELTA COMP").moveFileTo (d);
         d.createDirectory();
         return d;
     }
-    const char* kModDir[] = { "DUNE", "DELTA COMP", "PAYSAGE" };
+    const char* kModDir[] = { "DUNE", "MEGALITH", "PAYSAGE" };
 }
 
 void SuiteEditor::autosave()
