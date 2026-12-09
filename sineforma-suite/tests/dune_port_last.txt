@@ -1,0 +1,10 @@
+OK    DUNE de reference charge (/Users/dc24/DuneBuild/build-options/Dune_artefacts/Release/VST3/Dune.vst3)
+  parametres identiques 113/113
+OK    nouveaux reglages a leur defaut = DUNE d'avant (-338.5 dB, latence 32768)
+OK    pre-ringing 50 % : meme courbe (ecart max 0.000 dB)
+OK    latence 32768 -> 16384 ech.
+OK    energie avant le pic -31.8 -> -40.2 dB
+OK    limiteur : Q 8 plafonne a 2 (ecart 0.0000 dB)
+OK    EQ coupe : reponse plate (ecart 0.0000 dB)
+OK    oversampling 4x coupe : latence 33158 -> 32768
+TOUT OK

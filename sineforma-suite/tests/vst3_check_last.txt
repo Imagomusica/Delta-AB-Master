@@ -1,0 +1,9 @@
+OK    VST3 trouve : SineForma Mastering
+OK    instance creee 
+OK    stereo
+OK    parametres (278 + bypass de l hote) : 279
+OK    audio traite, sortie finie (energie 2719.5)
+OK    latence annoncee 34126 ech.
+OK    etat 18848 octets
+OK    editeur ouvert 1240x874
+VST3 OK
