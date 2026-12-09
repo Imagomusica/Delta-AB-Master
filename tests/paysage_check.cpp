@@ -40,6 +40,66 @@ static void setP (juce::AudioProcessor& p, const juce::String& id, float v)
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    if (argc > 4 && juce::String (argv[1]) == "--kst-render")   // --kst-render in.wav out.wav pct : Delta Comp neutral + K-STEREO
+    {
+        juce::AudioFormatManager fm; fm.registerBasicFormats();
+        std::unique_ptr<juce::AudioFormatReader> rd (fm.createReaderFor (juce::File (argv[2])));
+        const double fs = rd->sampleRate; const int block = 512; const int n = (int) rd->lengthInSamples;
+        DeltaCompProcessor dc; dc.setPlayConfigDetails (2, 2, fs, block); dc.setNonRealtime (true);
+        const float pct = (float) std::atof (argv[4]); setP (dc, "kstOn", pct > 0 ? 1.0f : 0.0f); setP (dc, "kStereo", pct);
+        dc.prepareToPlay (fs, block); pump (200);
+        const int lat = dc.getLatencySamples();
+        juce::AudioBuffer<float> b (2, n + lat); b.clear(); rd->read (&b, 0, n, 0, true, true);
+        runRT (dc, b, block);
+        juce::AudioBuffer<float> o (2, n); for (int c = 0; c < 2; ++c) o.copyFrom (c, 0, b, c, lat, n);
+        juce::File out (argv[3]); out.deleteFile();
+        std::unique_ptr<juce::AudioFormatWriter> w (juce::WavAudioFormat().createWriterFor (out.createOutputStream().release(), fs, 2, 24, {}, 0));
+        w->writeFromAudioSampleBuffer (o, 0, n);
+        std::printf ("%s : K-STEREO %.0f %%, latence %d\n", argv[3], pct, lat);
+        return 0;
+    }
+    if (argc > 1 && juce::String (argv[1]) == "--amb")   // ambience recovery: direct sound kept, diffuse sound raised
+    {
+        const double fs = 48000; const int block = 512; const int N = (int) fs * 8;
+        juce::Random rnd (7);
+        // direct: a coherent source panned slightly left (same signal both sides); room: independent noise L / R
+        juce::AudioBuffer<float> dir (2, N), room (2, N);
+        double ph = 0;
+        for (int i = 0; i < N; ++i)
+        {
+            ph += 2 * M_PI * (220.0 + 30 * std::sin (i / fs * 2.0)) / fs;
+            const float d = 0.3f * (float) (std::sin (ph) + 0.4 * std::sin (3 * ph) + 0.2 * std::sin (5.03 * ph));
+            dir.setSample (0, i, d * 0.8f); dir.setSample (1, i, d * 0.6f);
+            room.setSample (0, i, 0.05f * (rnd.nextFloat() * 2 - 1)); room.setSample (1, i, 0.05f * (rnd.nextFloat() * 2 - 1));
+        }
+        auto run = [&] (float pct, const juce::AudioBuffer<float>& in)
+        {
+            DeltaCompProcessor dc; dc.setPlayConfigDetails (2, 2, fs, block); dc.setNonRealtime (true);
+            setP (dc, "kstOn", pct > 0 ? 1.0f : 0.0f); setP (dc, "kStereo", pct);
+            dc.prepareToPlay (fs, block); pump (200); auto b = in; runRT (dc, b, block); return std::make_pair (b, dc.getLatencySamples());
+        };
+        auto mixb = dir; for (int c = 0; c < 2; ++c) mixb.addFrom (c, 0, room, c, 0, N);
+        auto e = [&] (const juce::AudioBuffer<float>& b, int lat, const juce::AudioBuffer<float>* ref)
+        {   double s = 0; for (int c = 0; c < 2; ++c) for (int i = (int) fs * 3; i < N; ++i) { const double v = b.getSample (c, i) - (ref ? ref->getSample (c, i - lat) : 0.0); s += v * v; } return 10 * std::log10 (s + 1e-30); };
+        // linearity: process dir and room separately (the mask comes from the mix, so instead measure mix and subtract)
+        auto [y0, lat0] = run (0, mixb);
+        std::printf ("0 %% : ecart a l'entree retardee %.1f dB (latence %d)\n", e (y0, lat0, &mixb) - e (mixb, 0, nullptr), lat0);
+        for (float pct : { 25.0f, 50.0f, 100.0f })
+        {
+            auto [y, lat] = run (pct, mixb);
+            // projection: how much of the added signal correlates with dir vs room
+            double cd = 0, cr = 0, dd = 0, rr = 0;
+            for (int c = 0; c < 2; ++c) for (int i = (int) fs * 3; i < N; ++i)
+            {
+                const double add = y.getSample (c, i) - mixb.getSample (c, i - lat);
+                const double d = dir.getSample (c, i - lat), r = room.getSample (c, i - lat);
+                cd += add * d; cr += add * r; dd += d * d; rr += r * r;
+            }
+            std::printf ("%3.0f %% : son direct ajoute %+.1f dB, piece ajoutee %+.1f dB (gain relatif sur chaque partie)\n", pct,
+                         20 * std::log10 (std::abs (1 + cd / dd)), 20 * std::log10 (std::abs (1 + cr / rr)));
+        }
+        return 0;
+    }
     if (argc > 1 && juce::String (argv[1]) == "--grit")   // transient shaper distortion: steady tones and tone bursts
     {
         const double fs = 48000; const int block = 512; const int N = (int) fs * 6;
@@ -167,14 +227,58 @@ int main (int argc, char** argv)
     }
     if (argc > 1)   // print the bypass states of a standalone .settings file
     {
-        auto xml = juce::XmlDocument::parse (juce::File (argv[1]));
         juce::MemoryBlock mb;
-        for (auto* v : xml->getChildIterator()) if (v->getStringAttribute ("name") == "filterState") mb.fromBase64Encoding (v->getStringAttribute ("val"));
+        if (juce::File (argv[1]).hasFileExtension ("sineforma")) juce::File (argv[1]).loadFileAsData (mb);   // a suite state (work file / autosave)
+        else
+        {
+            auto xml = juce::XmlDocument::parse (juce::File (argv[1]));
+            for (auto* v : xml->getChildIterator()) if (v->getStringAttribute ("name") == "filterState") mb.fromBase64Encoding (v->getStringAttribute ("val"));
+        }
         SuiteProcessor s; s.setStateInformation (mb.getData(), (int) mb.getSize());
         if (argc > 4 && juce::String (argv[2]) == "export")   // write the suite state and the DUNE preset
         {
             juce::MemoryBlock a; s.getStateInformation (a); juce::File (argv[3]).replaceWithData (a.getData(), a.getSize());
             juce::MemoryBlock b; s.module (0).getStateInformation (b); juce::File (argv[4]).replaceWithData (b.getData(), b.getSize());
+        }
+        if (argc > 2 && juce::String (argv[2]) == "ab")   // A/B: output with monitor A vs B on his settings
+        {
+            const double fs = 48000; const int block = 512;
+            s.setPlayConfigDetails (2, 2, fs, block); s.prepareToPlay (fs, block); s.abEnabled = true;
+            auto src = sig ((int) fs * 12);
+            std::vector<juce::AudioBuffer<float>> outs;
+            for (int mon : { 1, 0, 1 })
+            {
+                s.monitor = mon; auto b = src; runRT (s, b, block); outs.push_back (b);
+                double e = 0, eo = 0; const int from = (int) fs * 6;
+                for (int i = from; i < b.getNumSamples(); ++i) { e += b.getSample (0, i) * b.getSample (0, i); eo += src.getSample (0, i) * src.getSample (0, i); }
+                // delay-free compare: best lag of src vs output in 0..20000 samples, residual
+                double best = 1e9; int bl = 0;
+                int L0 = 0; for (int m = 0; m < 3; ++m) L0 += s.module (m).getLatencySamples();
+                for (int lag = L0 - 200; lag < L0 + 200; lag += 1)
+                {
+                    double r = 0, rr = 0; for (int i = from; i < from + 4800; ++i) { const double d = b.getSample (0, i) - src.getSample (0, i - lag); r += d * d; rr += src.getSample (0, i - lag) * src.getSample (0, i - lag); }
+                    const double v = 10 * std::log10 ((r + 1e-30) / (rr + 1e-30)); if (v < best) { best = v; bl = lag; }
+                }
+                std::printf ("monitor %s : niveau sortie %+.2f dB vs entree, ecart a l'original %.1f dB (decalage %d)\n", mon ? "B TRAITE" : "A ORIGINAL", 10 * std::log10 (e / eo), best, bl);
+            }
+            {   // octave bands, B vs A (both as heard, level match on)
+                juce::dsp::FFT fft (14); const int N = 1 << 14;
+                auto spec = [&] (const juce::AudioBuffer<float>& b, int ch) { std::vector<double> acc (N / 2, 0.0); std::vector<float> w (2 * N);
+                    for (int st = (int) fs * 6; st + N < b.getNumSamples(); st += N / 2) { for (int i = 0; i < N; ++i) w[(size_t) i] = b.getSample (ch, st + i) * (float) (0.5 - 0.5 * std::cos (2 * M_PI * i / N)); std::fill (w.begin() + N, w.end(), 0.0f);
+                        fft.performFrequencyOnlyForwardTransform (w.data()); for (int k = 0; k < N / 2; ++k) acc[(size_t) k] += (double) w[(size_t) k] * w[(size_t) k]; } return acc; };
+                for (int ch : { 0, 1 }) { auto sb = spec (outs[0], ch), sa = spec (outs[1], ch);
+                    std::printf ("%s : ", ch ? "R" : "L");
+                    for (double f = 31.25; f < 20000; f *= 2) { double a = 0, b = 0; for (int k = (int) (f / std::sqrt (2.0) / fs * N); k < (int) (f * std::sqrt (2.0) / fs * N); ++k) { a += sa[(size_t) k]; b += sb[(size_t) k]; }
+                        std::printf ("%g:%+.1f ", f, 10 * std::log10 (b / a)); }
+                    std::printf ("\n"); }
+                // side vs mid
+                auto sm = [&] (const juce::AudioBuffer<float>& b) { double S = 0, M = 0; for (int i = (int) fs * 6; i < b.getNumSamples(); ++i) { const double l = b.getSample (0, i), r = b.getSample (1, i); S += (l - r) * (l - r); M += (l + r) * (l + r); } return 10 * std::log10 (S / M); };
+                std::printf ("side/mid A %.1f dB, B %.1f dB\n", sm (outs[1]), sm (outs[0]));
+                auto crest = [&] (const juce::AudioBuffer<float>& b) { double pk = 0, e = 0; int n = 0; for (int i = (int) fs * 6; i < b.getNumSamples(); ++i) { const double v = b.getSample (0, i); pk = std::max (pk, std::abs (v)); e += v * v; ++n; } return 20 * std::log10 (pk) - 10 * std::log10 (e / n); };
+                std::printf ("crete/rms A %.1f dB, B %.1f dB\n", crest (outs[1]), crest (outs[0]));
+            }
+            for (int m = 0; m < 3; ++m) std::printf ("  latence %s : %d\n", SuiteProcessor::moduleName (m), s.module (m).getLatencySamples());
+            std::printf ("latence %d, niveaux K orig %.1f traite %.1f\n", s.getLatencySamples(), s.loudOrig.load(), s.loudProc.load());
         }
         if (argc > 2 && juce::String (argv[2]) == "paysage-seul")   // Paysage alone, its tab shown
         {
@@ -182,6 +286,7 @@ int main (int argc, char** argv)
             s.bypassParam (2).setValueNotifyingHost (0.0f);
             s.editorTab = 2;
             juce::MemoryBlock out; s.getStateInformation (out);
+            auto xml = juce::XmlDocument::parse (juce::File (argv[1]));
             for (auto* v : xml->getChildIterator()) if (v->getStringAttribute ("name") == "filterState") v->setAttribute ("val", out.toBase64Encoding());
             xml->writeTo (juce::File (argv[1]));
         }

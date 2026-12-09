@@ -682,6 +682,78 @@ struct SlidingMax
     }
 };
 
+// AMBIENCE RECOVERY (K-STEREO, dec. 2026). Ambience is what the two channels do NOT share: per frequency bin, the
+// inter-channel coherence of the smoothed cross-spectrum (Avendano & Jot, "Ambience extraction and synthesis from
+// stereo signals", 2002) tells direct sound (coherent, c ~ 1) from room and reverb (diffuse, c low). The ambience
+// part of each channel (mask x X) is added back, scaled by one percentage: no threshold, no dynamics.
+// STFT 2048 points (4096 above 64 kHz), hop 1/4, sqrt-Hann in and out: constant latency of one frame, also when off.
+struct AmbienceRecovery
+{
+    using cd = std::complex<double>;
+    int N = 2048, H = 512, cnt = 0; double alpha = 0.8;
+    std::vector<double> win, inL, inR, accL, accR, outL, outR, dL, dR; int inPos = 0, outPos = 0, dPos = 0;
+    std::vector<cd> XL, XR, sLR; std::vector<double> sLL, sRR, mask, maskS;
+    void prepare (double fs)
+    {
+        N = fs > 64000 ? (fs > 128000 ? 8192 : 4096) : 2048; H = N / 4;
+        alpha = std::exp (-(double) H / (0.060 * fs));          // 60 ms smoothing of the spectra
+        win.resize ((size_t) N); for (int i = 0; i < N; ++i) win[(size_t) i] = std::sqrt (0.5 - 0.5 * std::cos (2.0 * kPi * i / N));
+        for (auto* v : { &inL, &inR, &accL, &accR, &dL, &dR }) v->assign ((size_t) N, 0.0);
+        for (auto* v : { &outL, &outR }) v->assign ((size_t) H, 0.0);
+        XL.assign ((size_t) N, cd()); XR.assign ((size_t) N, cd()); sLR.assign ((size_t) N / 2 + 1, cd());
+        for (auto* v : { &sLL, &sRR, &mask, &maskS }) v->assign ((size_t) N / 2 + 1, 0.0);
+        reset();
+    }
+    void reset()
+    {
+        for (auto* v : { &inL, &inR, &accL, &accR, &outL, &outR, &dL, &dR, &sLL, &sRR, &mask, &maskS }) std::fill (v->begin(), v->end(), 0.0);
+        std::fill (sLR.begin(), sLR.end(), cd()); inPos = outPos = dPos = cnt = 0;
+    }
+    int latency() const { return N; }
+    // one stereo sample in place: output = input delayed by N + amount x ambience (amount 0: exact delay)
+    void process (double& l, double& r, double amount)
+    {
+        inL[(size_t) inPos] = l; inR[(size_t) inPos] = r; inPos = (inPos + 1) % N;
+        const double dl = dL[(size_t) dPos], dr = dR[(size_t) dPos]; dL[(size_t) dPos] = l; dR[(size_t) dPos] = r; dPos = (dPos + 1) % N;
+        const double al = outL[(size_t) outPos], ar = outR[(size_t) outPos];
+        if (++outPos == H) { outPos = 0; frame(); }
+        l = dl + amount * al; r = dr + amount * ar;
+    }
+private:
+    void frame()
+    {
+        for (int i = 0; i < N; ++i) { const size_t k = (size_t) ((inPos + i) % N); XL[(size_t) i] = cd (inL[k] * win[(size_t) i], 0); XR[(size_t) i] = cd (inR[k] * win[(size_t) i], 0); }
+        fftInPlace (XL.data(), N, false); fftInPlace (XR.data(), N, false);
+        const int K = N / 2;
+        for (int k = 0; k <= K; ++k)
+        {
+            const cd a = XL[(size_t) k], b = XR[(size_t) k];
+            sLR[(size_t) k] = alpha * sLR[(size_t) k] + (1 - alpha) * a * std::conj (b);
+            sLL[(size_t) k] = alpha * sLL[(size_t) k] + (1 - alpha) * std::norm (a);
+            sRR[(size_t) k] = alpha * sRR[(size_t) k] + (1 - alpha) * std::norm (b);
+            const double c = std::abs (sLR[(size_t) k]) / std::sqrt (sLL[(size_t) k] * sRR[(size_t) k] + 1e-30);
+            mask[(size_t) k] = std::clamp (1.0 - c, 0.0, 1.0);   // 0 for direct sound, towards 1 for diffuse sound
+        }
+        for (int k = 0; k <= K; ++k)   // smoothed over ~1/6 octave-ish neighbours (no isolated bins = no musical noise)
+        {
+            const int w = std::max (1, k / 24); double sum = 0; int n = 0;
+            for (int j = std::max (0, k - w); j <= std::min (K, k + w); ++j) { sum += mask[(size_t) j]; ++n; }
+            maskS[(size_t) k] = sum / n;
+        }
+        for (int k = 0; k <= K; ++k)
+        {
+            XL[(size_t) k] *= maskS[(size_t) k]; XR[(size_t) k] *= maskS[(size_t) k];
+            if (k > 0 && k < K) { XL[(size_t) (N - k)] = std::conj (XL[(size_t) k]); XR[(size_t) (N - k)] = std::conj (XR[(size_t) k]); }
+        }
+        fftInPlace (XL.data(), N, true); fftInPlace (XR.data(), N, true);
+        // overlap-add (sqrt-Hann twice at hop N/4 sums to 2), the first H samples are complete
+        for (int i = 0; i < N; ++i) { accL[(size_t) i] += 0.5 * XL[(size_t) i].real() * win[(size_t) i]; accR[(size_t) i] += 0.5 * XR[(size_t) i].real() * win[(size_t) i]; }
+        for (int i = 0; i < H; ++i) { outL[(size_t) i] = accL[(size_t) i]; outR[(size_t) i] = accR[(size_t) i]; }
+        std::copy (accL.begin() + H, accL.end(), accL.begin()); std::fill (accL.end() - H, accL.end(), 0.0);
+        std::copy (accR.begin() + H, accR.end(), accR.begin()); std::fill (accR.end() - H, accR.end(), 0.0);
+    }
+};
+
 struct Params
 {
     // global
@@ -1345,7 +1417,8 @@ public:
         for (int k = 1; k < Oversampler::kNumF; ++k) tailOs = std::max (tailOs, osDelay + 2 * gfirOs[(size_t) k].half / Oversampler::kFactors[k]);
         limTail = std::max (TruePeak::kDelay + 2 * hf, tailOs);
         specUp.prepare (fs);
-        latCore = hf + (hf + (int) std::round (0.001 * fs)) + lookMax + limTail;
+        ambRec.prepare (fs);
+        latCore = hf + (hf + (int) std::round (0.003 * fs)) + lookMax + limTail + ambRec.latency();   // transient look-ahead 3 ms (was 1 ms)
         {   // resolution (Dune): taps at 48 kHz 16384 x 2^r, scaled with the rate so the precision is the same up to
             // 352.8 kHz; M/S standard (r = 2) = 65536 taps, tilt default (r = 0) = 16384 taps, as before at 48 kHz
             int b, pp;
@@ -1406,7 +1479,7 @@ public:
         trEndFir.reset (0.0);
         for (size_t c = 0; c < (size_t) kMaxCh; ++c) { xDelay[c].reset(); trEndDelay[c].reset(); firMain[c].reset (1.0); firAmbC[c].reset (0.0); firTr[c].reset (0.0); limFir[c].reset (1.0); }
         firRev.reset (0.0); ambHpA.reset(); ap1A.reset(); ap2A.reset(); std::fill (ambRingA.begin(), ambRingA.end(), 0.0); std::fill (ambRingG.begin(), ambRingG.end(), 1.0); std::fill (ambRingT.begin(), ambRingT.end(), 0.0); for (auto& v : insRing) std::fill (v.begin(), v.end(), 0.0); ambDuck = 0; ambWA = 0;
-        ambHp.reset(); kstHp.reset(); std::fill (ambRing.begin(), ambRing.end(), 0.0); ap1.reset(); ap2.reset(); ambKw.reset(); verb.reset(); lvlA = -100;
+        ambHp.reset(); kstHp.reset(); ambRec.reset(); std::fill (ambRing.begin(), ambRing.end(), 0.0); ap1.reset(); ap2.reset(); ambKw.reset(); verb.reset(); lvlA = -100;
         ambRms = 1e-10; gAmb = 0; frameAcc = 0; frameCount = 0; frameIdx = 0; recLeft = 0; sinceOnset = 100000;
         frames.fill (-120); erMs = 20; meterEr.store ((float) erMs);
         wetLoud = lufsToPow (p.target); makeupDb = 0;
@@ -1838,15 +1911,9 @@ public:
                 }
             }
 
-            // K-STEREO (dec. 2026): the side above 150 Hz raised in phase (S + k x HP150(S)), no delay, no all-pass,
-            // so no comb filter or phasing; mono sum untouched, the bass stays centred
-            if (C == 2 && kstS > 1e-9)
-            {
-                const double m = 0.5 * (y[0] + y[1]), sd = 0.5 * (y[0] - y[1]);
-                const double s2 = sd + kstS * kstHp.process (sd);
-                y[0] = m + s2; y[1] = m - s2;
-            }
-            else if (C == 2) kstHp.process (0.5 * (y[0] - y[1]));
+            // K-STEREO: ambience recovery (coherence mask, see AmbienceRecovery), always in the chain (constant latency)
+            if (C == 2) ambRec.process (y[0], y[1], kstS);
+            else { double r = y[0]; ambRec.process (y[0], r, 0.0); }
 
             // M/S end section: width, centre level / filter, side low cut
             if (C == 2 && (msMix > 1e-9 || std::abs (widthS - 1.0) > 1e-9 || std::abs (centreS - 1.0) > 1e-9))
@@ -2270,7 +2337,7 @@ private:
     std::array<Delay, kMaxCh> limDelay, spDelay, pad;
     std::array<MinHold, kMaxCh> hold;
     std::array<Box, kMaxCh> box;
-    Biquad ambHp, kstHp; Allpass ap1, ap2; KWeighting ambKw;
+    Biquad ambHp, kstHp; AmbienceRecovery ambRec; Allpass ap1, ap2; KWeighting ambKw;
     // audio path (the gains computed on the control path, band-limited by the gain FIR, applied to the delayed input)
     GainFir gfir; std::array<GainFir, Oversampler::kNumF> gfirOs; int limTail = 16; std::array<FirLine, kMaxCh> firMain, firAmbC, firTr, limFir; FirLine firRev;
     std::array<Delay, kMaxCh> xDelay, dynXDelay, dynGDelay, dynTDelay, dynADelay;
