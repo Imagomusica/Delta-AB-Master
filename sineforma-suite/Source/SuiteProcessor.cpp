@@ -71,6 +71,8 @@ SuiteProcessor::SuiteProcessor()
 SuiteProcessor::~SuiteProcessor()
 {
     cancelPendingUpdate();
+    for (auto* prm : getParameters())   // before the modules die (see ForwardParam::detach)
+        if (auto* f = dynamic_cast<ForwardParam*> (prm)) f->detach();
 }
 
 bool SuiteProcessor::isBusesLayoutSupported (const BusesLayout& l) const

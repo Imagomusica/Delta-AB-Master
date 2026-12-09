@@ -547,12 +547,14 @@ void SuiteEditor::timerCallback()
 ScaledSuiteEditor::ScaledSuiteEditor (SuiteProcessor& p)
     : AudioProcessorEditor (p), proc (p), content (p)
 {
+    // the size saved by the last editor, read BEFORE setResizeLimits: the limits resize this (still 0 x 0) editor to
+    // the minimum, and resized() would overwrite the saved size with 560 x 400
+    int w = proc.editorW, h = proc.editorH;
     addAndMakeVisible (content);
     content.addComponentListener (this);
     setResizable (true, true);
     setResizeLimits (560, 400, 4000, 3000);
 
-    int w = proc.editorW, h = proc.editorH;
     if (w <= 0 || h <= 0)   // first opening: the natural size, shrunk to fit the screen if needed
     {
         auto area = juce::Desktop::getInstance().getDisplays().getPrimaryDisplay() != nullptr

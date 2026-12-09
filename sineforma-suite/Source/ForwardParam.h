@@ -18,7 +18,16 @@ public:
         inner.addListener (this);
     }
 
-    ~ForwardParam() override { inner.removeListener (this); }
+    ~ForwardParam() override { detach(); }
+
+    // The suite's parameter tree (owned by the AudioProcessor base class) is destroyed AFTER the modules (members of
+    // the suite), so the suite calls this from its own destructor, while the modules' parameters still exist.
+    // Without it the proxy would unregister from a deleted parameter: a crash when the host unloads the plugin
+    // (seen on Windows with the VST3).
+    void detach()
+    {
+        if (attached) { inner.removeListener (this); attached = false; }
+    }
 
     juce::RangedAudioParameter& target() { return inner; }
 
@@ -53,5 +62,6 @@ private:
     }
 
     juce::RangedAudioParameter& inner;
+    bool attached = true;
     static inline thread_local bool fromHost = false;   // per thread: the host and the editor may write at the same time
 };
