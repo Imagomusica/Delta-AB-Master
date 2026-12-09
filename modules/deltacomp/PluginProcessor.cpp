@@ -167,7 +167,7 @@ dcomp::Params DeltaCompProcessor::currentParams() const
     p.pkOn = pb ("pkOn"); p.crest = pv ("crest"); p.pkThr = pv ("pkThr"); p.pkCrest = pi ("pkMode") == 1;
     // K-Stereo: the knob is the room lift in dB on the side (100 % = +9 dB of decorrelated, pre-delayed ambience):
     // power 1 + k^2 = 10^(dB/10), so 30 % already gives +2.7 dB of room
-    { const double kdb = pv ("kStereo") * 0.09; p.kStereo = std::sqrt (std::pow (10.0, kdb / 10.0) - 1.0); }
+    p.kStereo = std::pow (10.0, pv ("kStereo") * 0.06 / 20.0) - 1.0;   // side above 150 Hz: +6 dB at 100 %
     p.kstOn = pb ("kstOn"); p.msOn = pb ("msOn"); p.tiltOn = pb ("tiltOn"); p.tilt = pv ("tilt") / (0.5 * std::log2 (1000.0));
     // tilt: dB at 100 Hz / 10 kHz (each end of 1000x around the pivot) -> dB/oct
     p.tiltPivot = pv ("tiltPivot"); p.tiltPos = pi ("tiltPos"); p.tiltTarget = pi ("tiltTarget"); p.tiltMin = pi ("tiltPhase") == 1;

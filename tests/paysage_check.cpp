@@ -40,6 +40,83 @@ static void setP (juce::AudioProcessor& p, const juce::String& id, float v)
 int main (int argc, char** argv)
 {
     juce::ScopedJuceInitialiser_GUI gui;
+    if (argc > 1 && juce::String (argv[1]) == "--grit")   // transient shaper distortion: steady tones and tone bursts
+    {
+        const double fs = 48000; const int block = 512; const int N = (int) fs * 6;
+        auto run1 = [&] (float amt, juce::AudioBuffer<float> b)
+        {
+            DeltaCompProcessor dc; dc.setPlayConfigDetails (2, 2, fs, block); dc.setNonRealtime (true);
+            setP (dc, "trOn", 1); setP (dc, "transient", amt);
+            dc.prepareToPlay (fs, block); pump (200); runRT (dc, b, block); return b;
+        };
+        // distortion residue: what is left after removing the best fit of the input tones (sine and cosine at each f)
+        auto residueDb = [&] (const juce::AudioBuffer<float>& y, std::vector<double> freqs, int from)
+        {
+            std::vector<double> v (y.getReadPointer (0) + from, y.getReadPointer (0) + y.getNumSamples());
+            double tot = 0; for (double x : v) tot += x * x;
+            std::vector<double> r = v;
+            for (double f : freqs)
+            {
+                double a = 0, b = 0, cc = 0, ss = 0;
+                for (size_t i = 0; i < r.size(); ++i) { const double w = 2 * M_PI * f * (double) i / fs; a += r[i] * std::cos (w); b += r[i] * std::sin (w); cc += std::cos (w) * std::cos (w); ss += std::sin (w) * std::sin (w); }
+                a /= cc; b /= ss;
+                for (size_t i = 0; i < r.size(); ++i) { const double w = 2 * M_PI * f * (double) i / fs; r[i] -= a * std::cos (w) + b * std::sin (w); }
+            }
+            double e = 0; for (double x : r) e += x * x;
+            return 10 * std::log10 ((e + 1e-30) / (tot + 1e-30));
+        };
+        for (double f0 : { 50.0, 200.0, 1000.0 })
+        {
+            juce::AudioBuffer<float> b (2, N);
+            for (int i = 0; i < N; ++i) for (int c = 0; c < 2; ++c) b.setSample (c, i, 0.3f * (float) std::sin (2 * M_PI * f0 * i / fs) + 0.1f * (float) std::sin (2 * M_PI * 3.1 * f0 * i / fs));
+            std::printf ("sons tenus %4.0f + %4.0f Hz : residu  neutre %6.1f dB   +80 %6.1f dB   -80 %6.1f dB\n", f0, 3.1 * f0,
+                         residueDb (run1 (0, b), { f0, 3.1 * f0 }, (int) fs * 2), residueDb (run1 (80, b), { f0, 3.1 * f0 }, (int) fs * 2), residueDb (run1 (-80, b), { f0, 3.1 * f0 }, (int) fs * 2));
+        }
+        return 0;
+    }
+    if (argc > 1 && juce::String (argv[1]) == "--kst")   // K-Stereo and transient shaper: do they change the sound?
+    {
+        const double fs = 48000; const int block = 512;
+        auto base = sig ((int) fs * 10);
+        for (int i = 0; i < base.getNumSamples(); i += (int) (fs / 4))   // drum-like hits every 250 ms
+            for (int k = 0; k < 2000 && i + k < base.getNumSamples(); ++k)
+                for (int c = 0; c < 2; ++c) base.addSample (c, i + k, 0.6f * std::exp (-k / 300.0f) * std::sin (0.08f * k));
+        auto measure = [&] (std::vector<std::pair<const char*, float>> set, double& sideDb, double& crestDb, double& diffDb, juce::AudioBuffer<float>* ref)
+        {
+            DeltaCompProcessor dc; dc.setPlayConfigDetails (2, 2, fs, block); dc.setNonRealtime (true);
+            for (auto& [id, v] : set) setP (dc, id, v);
+            dc.prepareToPlay (fs, block); pump (200);
+            auto b = base; runRT (dc, b, block);
+            double ss = 0, mm = 0, pk = 0, e = 0, r = 0; const int from = (int) fs * 3;
+            for (int i = from; i < b.getNumSamples(); ++i)
+            {
+                const double L = b.getSample (0, i), R = b.getSample (1, i);
+                ss += 0.25 * (L - R) * (L - R); mm += 0.25 * (L + R) * (L + R); pk = std::max (pk, std::abs (L));
+                if (ref) { const double d = L - ref->getSample (0, i); e += d * d; r += L * L; }
+            }
+            const int n = b.getNumSamples() - from;
+            sideDb = 10 * std::log10 (ss / n + 1e-30) - 10 * std::log10 (mm / n + 1e-30);
+            crestDb = 20 * std::log10 (pk + 1e-30) - 10 * std::log10 (mm / n + 1e-30);
+            diffDb = ref ? 10 * std::log10 ((e + 1e-30) / (r + 1e-30)) : 0;
+            return b;
+        };
+        double s0, c0, d0; auto ref = measure ({}, s0, c0, d0, nullptr);
+        std::printf ("reference : side/mid %.2f dB, crete/rms %.2f dB\n", s0, c0);
+        const std::vector<std::pair<const char*, std::vector<std::pair<const char*, float>>>> cases = {
+            { "K-Stereo ON 30 %", { { "kstOn", 1 }, { "kStereo", 30 } } },
+            { "K-Stereo ON 100 %", { { "kstOn", 1 }, { "kStereo", 100 } } },
+            { "K-Stereo 100 % mais OFF", { { "kstOn", 0 }, { "kStereo", 100 } } },
+            { "Transitoires +80 (ATT.)", { { "trOn", 1 }, { "transient", 80 } } },
+            { "Transitoires -80 (ROND)", { { "trOn", 1 }, { "transient", -80 } } },
+            { "Transitoires +80, duree 100 ms", { { "trOn", 1 }, { "transient", 80 }, { "trDur", 100 } } },
+        };
+        for (auto& [name, set] : cases)
+        {
+            double sd, cr, df; measure (set, sd, cr, df, &ref);
+            std::printf ("%-32s side/mid %+6.2f dB   crete %+6.2f dB   ecart au neutre %6.1f dB\n", name, sd - s0, cr - c0, df);
+        }
+        return 0;
+    }
     if (argc > 1 && juce::String (argv[1]) == "--upward")   // does Delta Comp upward lift, and when?
     {
         const double fs = 48000; const int block = 512;
@@ -116,7 +193,7 @@ int main (int argc, char** argv)
                     for (auto* q2 : d.getParameters())
                         if (auto* r2 = dynamic_cast<juce::RangedAudioParameter*> (q2))
                             if (r2->paramID == r->paramID && std::abs (r->getValue() - r2->getValue()) > 1e-5f)
-                            { ++changed; if (r->paramID.startsWith ("du_")) std::printf ("  %s = %s\n", r->paramID.toRawUTF8(), r->getCurrentValueAsText().toRawUTF8()); }
+                            { ++changed; if (r->paramID.startsWith (getenv ("PFX") ? getenv ("PFX") : "du_")) std::printf ("  %s = %s\n", r->paramID.toRawUTF8(), r->getCurrentValueAsText().toRawUTF8()); }
             std::printf ("reglages differents du defaut : %d\n", changed);
         }
         for (int m = 0; m < 3; ++m) std::printf ("%s : %s\n", SuiteProcessor::moduleName (m), s.bypassParam (m).get() ? "OFF (bypass)" : "ON");

@@ -667,6 +667,21 @@ struct Allpass
     double process (double x) { const double d = buf[(size_t) pos]; const double y = -g * x + d; buf[(size_t) pos] = x + g * y; pos = (pos + 1) % len; return y; }
 };
 
+// running maximum over the last n samples (monotonic queue, no allocation once sized)
+struct SlidingMax
+{
+    std::vector<double> v; std::vector<long long> t; int head = 0, tail = 0, cap = 1; long long now = 0; int n = 1;
+    void prepare (int len) { n = std::max (1, len); cap = n + 2; v.assign ((size_t) cap, 0.0); t.assign ((size_t) cap, 0); head = tail = 0; now = 0; }
+    double process (double x)
+    {
+        while (tail != head && v[(size_t) ((tail - 1 + cap) % cap)] <= x) tail = (tail - 1 + cap) % cap;
+        v[(size_t) tail] = x; t[(size_t) tail] = now; tail = (tail + 1) % cap;
+        while (t[(size_t) head] <= now - n) head = (head + 1) % cap;
+        ++now;
+        return v[(size_t) head];
+    }
+};
+
 struct Params
 {
     // global
@@ -1337,7 +1352,7 @@ public:
             FirEq::sizeFor (16384 << std::clamp (resMs, 0, 4), 1024, 128, fs, b, pp); msEq.configure (b, pp);
             FirEq::sizeFor (16384 << std::clamp (resTilt, 0, 4), 256, 64, fs, b, pp); tiltEq.configure (b, pp);
         }
-        tiltEq.prepare (fs); msEq.prepare (fs); trEndFir.prepare (gfir.N, 0.0);
+        tiltEq.prepare (fs); msEq.prepare (fs); trEndFir.prepare (gfir.N, 0.0); trMax.prepare ((int) std::lround (0.012 * fs));
         latTilt = tiltEq.latency(); latMs = msEq.latency(); latSpec = specUp.latency();
         latencySamples = latCore + latTilt + latMs + latSpec;   // the most it can be (FIXE)
         for (int c = 0; c < kMaxCh; ++c)
@@ -1350,7 +1365,7 @@ public:
             for (auto* g : { &dynGm[(size_t) c], &dynGt[(size_t) c], &dynGa[(size_t) c] }) g->kq.reserve (72 * Oversampler::kMaxF);
            
             firMain[(size_t) c].prepare (gfir.N, 1.0); firAmbC[(size_t) c].prepare (gfir.N, 0.0); firTr[(size_t) c].prepare (gfir.N, 0.0);
-            trLook = (int) std::round (0.001 * fs); trEndDelay[(size_t) c].reserve (hf + trLook + 1); trEndDelay[(size_t) c].setLength (hf + trLook);
+            trLook = (int) std::round (0.003 * fs); trEndDelay[(size_t) c].reserve (hf + trLook + 1); trEndDelay[(size_t) c].setLength (hf + trLook);
             limFir[(size_t) c].reserve (nMax); limFir[(size_t) c].prepare (gfir.N, 1.0);
             spDelay[(size_t) c].reserve (TruePeak::kDelay + 1); spDelay[(size_t) c].setLength (TruePeak::kDelay);
             hold[(size_t) c].reserve ((lookMax + 2) * Oversampler::kMaxF + 2 * hf + hoMax);
@@ -1358,7 +1373,7 @@ public:
             pad[(size_t) c].reserve (latencySamples + 2);
         }
         firRev.prepare (gfir.N, 0.0);
-        ambHp.highpass (fs, 150.0); ambHpA.highpass (fs, 150.0);
+        ambHp.highpass (fs, 150.0); ambHpA.highpass (fs, 150.0); kstHp.highpass (fs, 150.0);
         ambRingA.assign ((size_t) (0.1 * fs) + 4, 0.0); ambRingG.assign (ambRingA.size(), 1.0); ambRingT.assign (ambRingA.size(), 0.0);
         insRing[0].assign ((size_t) (2 * fs) + 8, 0.0); insRing[1].assign (insRing[0].size(), 0.0); insW = 0;
         laAmb = std::round (0.002 * fs); cAmbDuck = std::exp (-1.0 / (0.06 * fs));
@@ -1391,11 +1406,11 @@ public:
         trEndFir.reset (0.0);
         for (size_t c = 0; c < (size_t) kMaxCh; ++c) { xDelay[c].reset(); trEndDelay[c].reset(); firMain[c].reset (1.0); firAmbC[c].reset (0.0); firTr[c].reset (0.0); limFir[c].reset (1.0); }
         firRev.reset (0.0); ambHpA.reset(); ap1A.reset(); ap2A.reset(); std::fill (ambRingA.begin(), ambRingA.end(), 0.0); std::fill (ambRingG.begin(), ambRingG.end(), 1.0); std::fill (ambRingT.begin(), ambRingT.end(), 0.0); for (auto& v : insRing) std::fill (v.begin(), v.end(), 0.0); ambDuck = 0; ambWA = 0;
-        ambHp.reset(); std::fill (ambRing.begin(), ambRing.end(), 0.0); ap1.reset(); ap2.reset(); ambKw.reset(); verb.reset(); lvlA = -100;
+        ambHp.reset(); kstHp.reset(); std::fill (ambRing.begin(), ambRing.end(), 0.0); ap1.reset(); ap2.reset(); ambKw.reset(); verb.reset(); lvlA = -100;
         ambRms = 1e-10; gAmb = 0; frameAcc = 0; frameCount = 0; frameIdx = 0; recLeft = 0; sinceOnset = 100000;
         frames.fill (-120); erMs = 20; meterEr.store ((float) erMs);
         wetLoud = lufsToPow (p.target); makeupDb = 0;
-        mixS = std::clamp (p.mix, 0.0, 1.0); outS = dbToLin (p.outGainDb); denS = p.density; ambS = p.ambiance; kstS = p.kstOn ? p.kStereo : 0.0; trS = p.trOn ? p.transient : 0.0; trFast = trSlow = 0; trG = 0; eFast = eSlow = 0; eG = 0;
+        mixS = std::clamp (p.mix, 0.0, 1.0); outS = dbToLin (p.outGainDb); denS = p.density; ambS = p.ambiance; kstS = p.kstOn ? p.kStereo : 0.0; trS = p.trOn ? p.transient : 0.0; trFast = trSlow = 0; trG = 0; eFast = eSlow = 0; eG = 0; eG1 = 0;
         acc = {};
         resetLoudness();
     }
@@ -1422,7 +1437,7 @@ public:
         cDenA = co (3.0); cDenR = co (120.0);
         cOptoUp = co (400.0); cOptoDn = co (3000.0);
         cTrFa = co (1.0); cTrFr = co (p.trDurMs); cTrSa = co (p.trDurMs * 1.2); cTrSr = 0; cTrG = co (2.0);
-        cEFa = co (0.2); cEFr = co (p.trDurMs); cESa = co (2.0 * p.trDurMs); cEG = co (0.5);
+        cEFa = co (1.0); cEFr = co (p.trDurMs); cESa = co (2.0 * p.trDurMs); cEG = co (1.0);
         cRevSend = co (150.0); cFast = co (50.0);
         cAmbA = co (p.ambAtt); cAmbR = co (p.ambRel); cAmbWin = co (50.0);
         verb.setDecay (p.revDecay);
@@ -1801,11 +1816,15 @@ public:
                 const int tg = C == 2 ? p.trTarget : 0;
                 const double m = 0.5 * (y[0] + (C == 2 ? y[1] : y[0])), sd = C == 2 ? 0.5 * (y[0] - y[1]) : 0.0;
                 const double pw = tg == 1 ? m * m : tg == 2 ? sd * sd : (C == 2 ? 0.5 * (y[0] * y[0] + y[1] * y[1]) : y[0] * y[0]);
-                eFast = pw > eFast ? pw + cEFa * (eFast - pw) : pw + cEFr * (eFast - pw);
+                // clean version (dec. 2026): amplitude envelopes, 1 ms attack instead of 0.2 ms, a 2 dB dead band so the
+                // ripple of steady low notes is not taken for attacks, and the gain smoothed by two 2 ms poles
+                const double amp = trMax.process (std::sqrt (pw));   // 12 ms running peak: a steady note >= 42 Hz gives a flat line
+                eFast = amp > eFast ? amp + cEFa * (eFast - amp) : amp + cEFr * (eFast - amp);
                 eSlow = eFast < eSlow ? eFast : eFast + cESa * (eSlow - eFast);
-                const double tr = std::clamp (10.0 * std::log10 ((eFast + 1e-18) / (eSlow + 1e-18)), 0.0, 30.0);
-                const double gt = trS < 0 ? -24.0 * std::tanh (tr * -trS / 24.0) : 12.0 * std::tanh (0.8 * tr * trS / 12.0);
-                eG = gt + cEG * (eG - gt);
+                const double tr = std::clamp (20.0 * std::log10 ((eFast + 1e-9) / (eSlow + 1e-9)) - kTrDeadDb, 0.0, 30.0);
+                const double gt = trS < 0 ? -24.0 * std::tanh (2.0 * tr * -trS / 24.0) : 12.0 * std::tanh (1.6 * tr * trS / 12.0);
+                eG1 = gt + cEG * (eG1 - gt);
+                eG = eG1 + cEG * (eG - eG1);
                 mT = std::abs (eG) > std::abs (mT) ? eG : mT;
                 const double q = trEndFir.process (std::abs (eG) > 1e-9 ? dbToLin (eG) - 1.0 : 0.0, gfir.h);   // 0 when idle: exact delay
                 double yd[kMaxCh] {};
@@ -1818,6 +1837,16 @@ public:
                     y[0] = md + sdd; y[1] = md - sdd;
                 }
             }
+
+            // K-STEREO (dec. 2026): the side above 150 Hz raised in phase (S + k x HP150(S)), no delay, no all-pass,
+            // so no comb filter or phasing; mono sum untouched, the bass stays centred
+            if (C == 2 && kstS > 1e-9)
+            {
+                const double m = 0.5 * (y[0] + y[1]), sd = 0.5 * (y[0] - y[1]);
+                const double s2 = sd + kstS * kstHp.process (sd);
+                y[0] = m + s2; y[1] = m - s2;
+            }
+            else if (C == 2) kstHp.process (0.5 * (y[0] - y[1]));
 
             // M/S end section: width, centre level / filter, side low cut
             if (C == 2 && (msMix > 1e-9 || std::abs (widthS - 1.0) > 1e-9 || std::abs (centreS - 1.0) > 1e-9))
@@ -2017,7 +2046,7 @@ private:
         const double e = ap2.process (ap1.process (delayed));
         // K-Stereo: a constant amount of the decorrelated, pre-delayed ambience, plus the dynamic lift of the tails
         const double amt = p.ambOn ? ambS : 0.0;
-        ambUsed = true; ambK = kstS + amt * (dbToLin (gAmb) - 1.0);   // K-Stereo has its own switch, works without AMBIANCE
+        ambUsed = true; ambK = amt * (dbToLin (gAmb) - 1.0);   // K-Stereo is no longer here: clean side shelf at the end (dec. 2026)
         if (ambK == 0.0) return;
         const double s2 = sd + ambK * e;
         s[0] = m + s2; s[1] = m - s2;
@@ -2227,7 +2256,9 @@ private:
     std::array<ScFilter, kMaxCh> scFilt;
     std::array<KWeighting, kMaxCh> inKw; double inFast = 0, outFast = 0, cFast = 0;
     double widthS = 1, msMix = 1, revSendS = 0, cRevSend = 0, lvlA = -100; TailVerb verb;
-    double cTrFa = 0, cTrFr = 0, cTrSa = 0, cTrSr = 0, cEFa = 0, cEFr = 0, cESa = 0, cEG = 0, eFast = 0, eSlow = 0, eG = 0;
+    double cTrFa = 0, cTrFr = 0, cTrSa = 0, cTrSr = 0, cEFa = 0, cEFr = 0, cESa = 0, cEG = 0, eFast = 0, eSlow = 0, eG = 0, eG1 = 0;
+    SlidingMax trMax;
+    static constexpr double kTrDeadDb = 1.0;
     FirLine trEndFir; std::array<Delay, kMaxCh> trEndDelay; int trLook = 48;
     std::array<std::array<KWeighting, 4>, kMaxCh> kw;
     std::array<std::array<double, 4>, kMaxCh> rms {};
@@ -2239,7 +2270,7 @@ private:
     std::array<Delay, kMaxCh> limDelay, spDelay, pad;
     std::array<MinHold, kMaxCh> hold;
     std::array<Box, kMaxCh> box;
-    Biquad ambHp; Allpass ap1, ap2; KWeighting ambKw;
+    Biquad ambHp, kstHp; Allpass ap1, ap2; KWeighting ambKw;
     // audio path (the gains computed on the control path, band-limited by the gain FIR, applied to the delayed input)
     GainFir gfir; std::array<GainFir, Oversampler::kNumF> gfirOs; int limTail = 16; std::array<FirLine, kMaxCh> firMain, firAmbC, firTr, limFir; FirLine firRev;
     std::array<Delay, kMaxCh> xDelay, dynXDelay, dynGDelay, dynTDelay, dynADelay;
