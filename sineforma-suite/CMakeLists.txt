@@ -57,7 +57,8 @@ target_compile_definitions(SineFormaMastering PUBLIC
     JUCE_PLUGINHOST_VST3=1 $<$<PLATFORM_ID:Darwin>:JUCE_PLUGINHOST_AU=1>)
 
 if(MSVC)
-    target_compile_options(SineFormaMastering PRIVATE /bigobj /fp:precise)
+    target_compile_options(SineFormaMastering PRIVATE /bigobj /fp:precise /Zi)
+    target_link_options(SineFormaMastering PRIVATE /DEBUG /OPT:REF /OPT:ICF)   # PDB next to the plugin: readable crash reports
 endif()
 
 target_link_libraries(SineFormaMastering

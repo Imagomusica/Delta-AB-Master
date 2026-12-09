@@ -42,4 +42,5 @@ jobs:
       - name: VST3 load check (as a host would)
         run: ./build/vst3_check_artefacts/Release/vst3_check.exe "build/SineFormaMastering_artefacts/Release/VST3/SineForma Mastering.vst3"
       - name: Suite tests
+        if: always()
         run: ./build/suite_tests_artefacts/Release/suite_tests.exe
