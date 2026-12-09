@@ -41,6 +41,7 @@ private:
     void timerCallback() override;
     void componentMovedOrResized (juce::Component&, bool, bool) override;
     void layoutChain();
+    void dropModuleEditor();
     void fitToModule();
 
     void loadFile (const juce::File&);
@@ -77,6 +78,11 @@ private:
     std::array<std::unique_ptr<sf::Lever>, 3> levers;
     std::array<std::unique_ptr<juce::ButtonParameterAttachment>, 3> leverAtt;
     juce::ComboBox orderBox;
+    juce::TextButton presetButton { "PRESETS" };
+    void showPresetMenu();
+    void autosave();
+    juce::MemoryBlock lastAutosave;
+    int autosaveTicks = 0;
     std::unique_ptr<juce::ComboBoxParameterAttachment> orderAtt;
     std::unique_ptr<juce::AudioProcessorEditor> modEditor;
     int shown = -1;

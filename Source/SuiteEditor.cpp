@@ -21,6 +21,9 @@ SuiteEditor::SuiteEditor (SuiteProcessor& p)
     orderBox.addItemList (SuiteProcessor::orderNames(), 1);
     addAndMakeVisible (orderBox);
     orderAtt = std::make_unique<juce::ComboBoxParameterAttachment> (proc.orderParam(), orderBox);
+    presetButton.onClick = [this] { showPresetMenu(); };
+    presetButton.setTooltip ("Sauver / ouvrir un travail, presets par module. Sauvegarde auto chaque minute dans Documents/SineForma/Travail");
+    addAndMakeVisible (presetButton);
 
     if (fileMode)
     {
@@ -70,18 +73,26 @@ SuiteEditor::SuiteEditor (SuiteProcessor& p)
     startTimerHz (30);
 }
 
+void SuiteEditor::dropModuleEditor()
+{
+    if (modEditor == nullptr) return;
+    modEditor->removeComponentListener (this);
+    removeChildComponent (modEditor.get());
+    // the module keeps a raw pointer to its editor: tell it before deleting, or the next tab shows a dead editor (blank)
+    if (shown >= 0) proc.module (shown).editorBeingDeleted (modEditor.get());
+    modEditor.reset();
+}
+
 SuiteEditor::~SuiteEditor()
 {
-    if (modEditor != nullptr) modEditor->removeComponentListener (this);
-    modEditor.reset();
+    dropModuleEditor();
     setLookAndFeel (nullptr);
 }
 
 void SuiteEditor::showModule (int m)
 {
     if (m == shown && modEditor != nullptr) return;
-    if (modEditor != nullptr) { modEditor->removeComponentListener (this); removeChildComponent (modEditor.get()); }
-    modEditor.reset();
+    dropModuleEditor();
     shown = m;
     proc.editorTab = m;
     modEditor.reset (proc.module (m).createEditorIfNeeded());
@@ -135,6 +146,7 @@ void SuiteEditor::resized()
     auto top = bar.withTrimmedTop (14).withHeight (34);
     chainArea = top;
     orderBox.setBounds (bar.withTop (top.getBottom() + 8).withHeight (22).withWidth (juce::jmin (330, bar.getWidth())));
+    presetButton.setBounds (orderBox.getBounds().withX (orderBox.getRight() + 10).withWidth (110));
     layoutChain();
     if (fileMode)
     {
@@ -522,6 +534,7 @@ void SuiteEditor::timerCallback()
     };
     for (int c = 0; c < 2; ++c) { decay (inDb[c], proc.inPeak[c]); decay (outDb[c], proc.outPeak[c]); }
     if (proc.currentOrder() != lastOrder) layoutChain();
+    if (++autosaveTicks >= 30 * 60) { autosaveTicks = 0; autosave(); }
     if (fileMode)
     {
         playButton.setButtonText (proc.player.isPlaying() ? "STOP" : "LECTURE");
@@ -561,4 +574,100 @@ void ScaledSuiteEditor::resized()
     const float x = 0.5f * ((float) getWidth() - s * (float) cw), y = 0.5f * ((float) getHeight() - s * (float) ch);
     content.setTransform (juce::AffineTransform::scale (s).translated (x, y));
     proc.editorW = getWidth(); proc.editorH = getHeight();
+}
+
+namespace
+{
+    juce::File sfDir (const juce::String& sub)
+    {
+        auto d = juce::File::getSpecialLocation (juce::File::userDocumentsDirectory).getChildFile ("SineForma").getChildFile (sub);
+        d.createDirectory();
+        return d;
+    }
+    const char* kModDir[] = { "DUNE", "DELTA COMP", "PAYSAGE" };
+}
+
+void SuiteEditor::autosave()
+{
+    juce::MemoryBlock st; proc.getStateInformation (st);
+    if (st == lastAutosave) return;
+    lastAutosave = st;
+    auto dir = sfDir ("Travail");
+    auto f = dir.getChildFile ("autosave.sineforma");
+    if (f.existsAsFile()) f.copyFileTo (dir.getChildFile ("autosave-precedent.sineforma"));
+    f.replaceWithData (st.getData(), st.getSize());
+}
+
+void SuiteEditor::showPresetMenu()
+{
+    const int m = juce::jlimit (0, 2, shown);
+    juce::PopupMenu menu, load;
+    menu.addSectionHeader ("TRAVAIL (TOUTE LA SUITE)");
+    menu.addItem (1, "Sauver le travail...");
+    menu.addItem (2, "Ouvrir un travail...");
+    menu.addItem (3, "Revenir a la sauvegarde auto (" + sfDir ("Travail").getChildFile ("autosave.sineforma").getLastModificationTime().toString (false, true, false) + ")",
+                  sfDir ("Travail").getChildFile ("autosave.sineforma").existsAsFile());
+    menu.addSectionHeader (juce::String ("PRESETS ") + kModDir[m]);
+    menu.addItem (10, juce::String ("Sauver un preset ") + kModDir[m] + "...");
+    auto files = sfDir (juce::String ("Presets/") + kModDir[m]).findChildFiles (juce::File::findFiles, false, "*.preset");
+    std::sort (files.begin(), files.end(), [] (const juce::File& a, const juce::File& b) { return a.getFileName().compareNatural (b.getFileName()) < 0; });
+    for (int i = 0; i < files.size(); ++i) load.addItem (100 + i, files[i].getFileNameWithoutExtension());
+    menu.addSubMenu (juce::String ("Charger un preset ") + kModDir[m], load, ! files.isEmpty());
+    menu.addItem (11, "Ouvrir le dossier des presets");
+
+    menu.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&presetButton), [this, m, files] (int r)
+    {
+        auto setFrom = [this] (const juce::File& f)
+        {
+            juce::MemoryBlock mb;
+            if (! f.loadFileAsData (mb) || mb.getSize() == 0) return;
+            const int keep = shown;
+            dropModuleEditor();        // the module editors follow the new state when re-created
+            proc.setStateInformation (mb.getData(), (int) mb.getSize());
+            shown = -1; showModule (keep);
+        };
+        if (r == 1)
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Sauver le travail", sfDir ("Travail").getChildFile ("travail.sineforma"), "*.sineforma");
+            chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::warnAboutOverwriting, [this] (const juce::FileChooser& fc)
+            {
+                auto f = fc.getResult(); if (f == juce::File()) return;
+                juce::MemoryBlock st; proc.getStateInformation (st);
+                f.withFileExtension ("sineforma").replaceWithData (st.getData(), st.getSize());
+            });
+        }
+        else if (r == 2)
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Ouvrir un travail", sfDir ("Travail"), "*.sineforma");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [setFrom] (const juce::FileChooser& fc) { if (fc.getResult().existsAsFile()) setFrom (fc.getResult()); });
+        }
+        else if (r == 3) setFrom (sfDir ("Travail").getChildFile ("autosave.sineforma"));
+        else if (r == 10)
+        {
+            auto* w = new juce::AlertWindow (juce::String ("Preset ") + kModDir[m], "Nom du preset", juce::MessageBoxIconType::NoIcon, this);
+            w->addTextEditor ("name", {}, "Nom");
+            w->addButton ("SAUVER", 1, juce::KeyPress (juce::KeyPress::returnKey));
+            w->addButton ("ANNULER", 0, juce::KeyPress (juce::KeyPress::escapeKey));
+            w->enterModalState (true, juce::ModalCallbackFunction::create ([this, w, m] (int res)
+            {
+                const auto name = juce::File::createLegalFileName (w->getTextEditorContents ("name").trim());
+                if (res != 1 || name.isEmpty()) return;
+                juce::MemoryBlock st; proc.module (m).getStateInformation (st);
+                sfDir (juce::String ("Presets/") + kModDir[m]).getChildFile (name + ".preset").replaceWithData (st.getData(), st.getSize());
+            }), true);
+        }
+        else if (r == 11) sfDir (juce::String ("Presets/") + kModDir[m]).startAsProcess();
+        else if (r >= 100 && r - 100 < files.size())
+        {
+            juce::MemoryBlock mb;
+            if (files[r - 100].loadFileAsData (mb) && mb.getSize() > 0)
+            {
+                const int keep = shown;
+                dropModuleEditor();
+                proc.module (m).setStateInformation (mb.getData(), (int) mb.getSize());
+                shown = -1; showModule (keep);
+            }
+        }
+    });
 }

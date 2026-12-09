@@ -68,6 +68,11 @@ int main (int argc, char** argv)
         juce::MemoryBlock mb;
         for (auto* v : xml->getChildIterator()) if (v->getStringAttribute ("name") == "filterState") mb.fromBase64Encoding (v->getStringAttribute ("val"));
         SuiteProcessor s; s.setStateInformation (mb.getData(), (int) mb.getSize());
+        if (argc > 4 && juce::String (argv[2]) == "export")   // write the suite state and the DUNE preset
+        {
+            juce::MemoryBlock a; s.getStateInformation (a); juce::File (argv[3]).replaceWithData (a.getData(), a.getSize());
+            juce::MemoryBlock b; s.module (0).getStateInformation (b); juce::File (argv[4]).replaceWithData (b.getData(), b.getSize());
+        }
         if (argc > 2 && juce::String (argv[2]) == "paysage-seul")   // Paysage alone, its tab shown
         {
             s.bypassParam (0).setValueNotifyingHost (1.0f); s.bypassParam (1).setValueNotifyingHost (1.0f);
@@ -76,6 +81,17 @@ int main (int argc, char** argv)
             juce::MemoryBlock out; s.getStateInformation (out);
             for (auto* v : xml->getChildIterator()) if (v->getStringAttribute ("name") == "filterState") v->setAttribute ("val", out.toBase64Encoding());
             xml->writeTo (juce::File (argv[1]));
+        }
+        {
+            SuiteProcessor d;   // defaults
+            int changed = 0;
+            for (auto* q : s.getParameters())
+                if (auto* r = dynamic_cast<juce::RangedAudioParameter*> (q))
+                    for (auto* q2 : d.getParameters())
+                        if (auto* r2 = dynamic_cast<juce::RangedAudioParameter*> (q2))
+                            if (r2->paramID == r->paramID && std::abs (r->getValue() - r2->getValue()) > 1e-5f)
+                            { ++changed; if (r->paramID.startsWith ("du_")) std::printf ("  %s = %s\n", r->paramID.toRawUTF8(), r->getCurrentValueAsText().toRawUTF8()); }
+            std::printf ("reglages differents du defaut : %d\n", changed);
         }
         for (int m = 0; m < 3; ++m) std::printf ("%s : %s\n", SuiteProcessor::moduleName (m), s.bypassParam (m).get() ? "OFF (bypass)" : "ON");
         return 0;
