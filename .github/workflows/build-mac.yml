@@ -2,6 +2,9 @@ name: Build Delta AB (Mac)
 
 on:
   push:
+    paths-ignore:
+      - "sineforma-suite/**"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 jobs:

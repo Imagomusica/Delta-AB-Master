@@ -1,0 +1,45 @@
+name: SineForma Mastering (Windows)
+
+on:
+  push:
+    paths:
+      - "sineforma-suite/**"
+      - ".github/workflows/sineforma-suite.yml"
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
+        working-directory: sineforma-suite
+    steps:
+      - uses: actions/checkout@v4
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+      - name: Build VST3, app and tests
+        run: cmake --build build --config Release --target SineFormaMastering_VST3 SineFormaMastering_Standalone vst3_check suite_tests --parallel 4
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress; }
+          $v = (Select-String -Path CMakeLists.txt -Pattern 'project\(SineFormaMastering VERSION ([0-9.]+)').Matches[0].Groups[1].Value
+          & $iscc "/DAppVersion=$v" "/DBuildDir=$pwd\build\SineFormaMastering_artefacts\Release" "/O$pwd\dist" installer\SineForma-Mastering.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: SineForma-Mastering-Windows-installer
+          path: sineforma-suite/dist/*.exe
+      - name: Upload VST3 (zip)
+        uses: actions/upload-artifact@v4
+        with:
+          name: SineForma-Mastering-Windows-VST3
+          path: sineforma-suite/build/SineFormaMastering_artefacts/Release/VST3/
+      - name: VST3 load check (as a host would)
+        run: ./build/vst3_check_artefacts/Release/vst3_check.exe "build/SineFormaMastering_artefacts/Release/VST3/SineForma Mastering.vst3"
+      - name: Suite tests
+        run: ./build/suite_tests_artefacts/Release/suite_tests.exe
